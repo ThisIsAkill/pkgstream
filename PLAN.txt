@@ -15,6 +15,26 @@ User flow target:
 
 
 
+UPDATE 2026-12-28 19:15 — Silksong lead, pkgmount --hide, Chiaki
+----------------------------------------------------------------
+- UNPROVEN LEAD for the Silksong pink screen: its package bundles its own
+  fakelib/{libSceAgc,libSceAgcDriver,libScePsml}.sprx. Blackwire copies them to
+  fakelib2, which is mounted over /common/lib, so they replace the 14.42 system
+  graphics libraries. Phantom Blade Zero (works) has only libSceAmpr.sprx there.
+  ShadowMountPlus issue #173 reports this title failing with "Full" fakelibs on
+  13.60 and working with "Emulators only" (black screen there, not pink).
+- pkgmount now takes --hide <path> (repeatable, file or folder). Tested on a
+  scratch mount: --hide fakelib removes exactly those 3 files (2190 -> 2187).
+- NOT YET TESTED ON PS5. Steps: remount Silksong with --hide fakelib, uninstall
+  and re-Send the prepared copy in Blackwire (its receipt pins the 3 files), Play.
+- Compression: Silksong is 2.43 GB packed / 8.42 GB unpacked, and pkgmount sends
+  the unpacked bytes. Phantom Blade Zero is ~1:1, so compressing the link would
+  help Silksong-like titles only.
+- Samba tuning is installed (/etc/samba/smb.conf matches the staged file).
+- Chiaki 2.2.0 broke when ffmpeg was updated (needs libavcodec.so.62). Replaced by
+  the chiaki-ng 1.10.1 AppImage in ~/Applications; existing pairing works.
+  "Remote is already in use" after a failed connect: close it, wait, retry.
+
 Tuning applied 2026-12-28 18:40
 -------------------------------
 - Blackwire reader rebuilt as bw14-09: 256 MB payload cache (4096 x 64 KiB,
@@ -309,6 +329,6 @@ Key commands / paths
     auth-type:R
     model:w
     app-type:r
-    user-credential:<redacted>
+    user-credential:<decimal form of the Chiaki registration key>
     device-discovery-protocol-version:00030010
-  (uses Chiaki registration key <redacted>)
+  (key: rp_regist_key in ~/.config/Chiaki/Chiaki.conf; never commit it)

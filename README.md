@@ -63,6 +63,10 @@ to recognise in Blackwire (typically the title ID):
   /path/in/Samba/share/PPSA34579
 ```
 
+Use `--hide <path>` (repeatable) to leave a file or folder out of the virtual tree.
+For example, `--hide fakelib` drops system-library replacements bundled in a package,
+which may not suit your firmware.
+
 The mount point must already exist or be creatable; `pkgmount` creates it if
 needed. While mounted, `/path/in/Samba/share/PPSA34579/` looks like an extracted
 game folder (`eboot.bin`, `Media/...`, `sce_sys/...`). The PC reads inside it at

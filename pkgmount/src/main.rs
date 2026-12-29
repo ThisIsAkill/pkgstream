@@ -46,9 +46,25 @@ struct PkgFs {
     gid: u32,
 }
 
+/// True if `path` is one of the `hide` entries or lies below one. Case-insensitive.
+fn is_hidden(path: &str, hide: &[String]) -> bool {
+    let path = path.trim_matches('/').to_ascii_lowercase();
+    hide.iter().any(|h| {
+        let h = h.trim_matches('/').to_ascii_lowercase();
+        !h.is_empty() && path.strip_prefix(&h).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 impl PkgFs {
-    fn new(pkg_path: &Path) -> Result<Self> {
-        let srcs = from_pkg(pkg_path, None).with_context(|| format!("opening {}", pkg_path.display()))?;
+    fn new(pkg_path: &Path, hide: &[String]) -> Result<Self> {
+        let mut srcs = from_pkg(pkg_path, None).with_context(|| format!("opening {}", pkg_path.display()))?;
+        srcs.retain(|s| {
+            let hidden = is_hidden(&s.path, hide);
+            if hidden {
+                eprintln!("pkgmount: hiding {}", s.path);
+            }
+            !hidden
+        });
         let mut files = Vec::with_capacity(srcs.len());
         let mut fs = PkgFs {
             nodes: vec![
@@ -355,18 +371,22 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut allow_other = false;
     let mut positional: Vec<String> = Vec::new();
-    for a in args {
+    let mut hide: Vec<String> = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
         if a == "--allow-other" {
             allow_other = true;
+        } else if a == "--hide" {
+            hide.push(args.next().context("--hide needs a path inside the package")?);
         } else if a == "--help" || a == "-h" {
-            eprintln!("usage: pkgmount [--allow-other] <game.pkg> <mountpoint>");
+            eprintln!("usage: pkgmount [--allow-other] [--hide <path>]... <game.pkg> <mountpoint>");
             return Ok(());
         } else {
             positional.push(a);
         }
     }
     if positional.len() != 2 {
-        bail!("usage: pkgmount [--allow-other] <game.pkg> <mountpoint>");
+        bail!("usage: pkgmount [--allow-other] [--hide <path>]... <game.pkg> <mountpoint>");
     }
     let pkg = PathBuf::from(&positional[0]);
     let mountpoint = PathBuf::from(&positional[1]);
@@ -374,7 +394,7 @@ fn main() -> Result<()> {
         .with_context(|| format!("creating mountpoint {}", mountpoint.display()))?;
 
     let t0 = std::time::Instant::now();
-    let fs = PkgFs::new(&pkg)?;
+    let fs = PkgFs::new(&pkg, &hide)?;
     eprintln!(
         "pkgmount: parsed {} ({} nodes, {} files) in {:.2}s",
         pkg.display(),
@@ -395,4 +415,20 @@ fn main() -> Result<()> {
     fuser::mount2(fs, &mountpoint, &options)
         .with_context(|| format!("mounting {}", mountpoint.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_hidden;
+
+    #[test]
+    fn hide_matches_whole_components_only() {
+        let hide = vec!["fakelib".to_string(), "/Media/a.bin".to_string()];
+        assert!(is_hidden("fakelib/libSceAgc.sprx", &hide));
+        assert!(is_hidden("FakeLib/libSceAgc.sprx", &hide));
+        assert!(is_hidden("Media/a.bin", &hide));
+        assert!(!is_hidden("fakelib2/libSceAmpr.sprx", &hide));
+        assert!(!is_hidden("Media/a.bin2", &hide));
+        assert!(!is_hidden("eboot.bin", &["".to_string(), "/".to_string()]));
+    }
 }
