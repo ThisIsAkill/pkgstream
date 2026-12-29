@@ -6,12 +6,14 @@
   pkgstream status                                   games, mounts, Blackwire state
   pkgstream mount-all                                mount every added game (boot)
   pkgstream doctor                                   check the whole chain, say what is wrong
+  pkgstream setup                                    configure FUSE, Samba and the boot service
 
 Settings come from the environment (defaults in brackets):
   PKGSTREAM_PS5      PS5 address                    [192.168.1.143]
   PKGSTREAM_GAMES    folder shared over SMB         [/mnt/sdb1/PS5GAMES]
   PKGSTREAM_ENGINE   ps5upload engine (PS5 shell)   [http://127.0.0.1:46863]
 """
+import getpass
 import json
 import os
 import socket
@@ -608,9 +610,114 @@ def cmd_doctor(_args):
     return r.show()
 
 
+# ---------- setup ----------
+
+SERVICE_NAME = "pkgstream-mounts.service"
+
+SAMBA_GLOBAL_TUNING = """\
+   # Recommended tuning for low-latency streaming (merge into your [global]):
+   server min protocol = SMB2
+   use sendfile = yes
+   socket options = TCP_NODELAY IPTOS_LOWDELAY SO_KEEPALIVE
+   aio read size = 1
+   aio write size = 1"""
+
+
+def samba_share_snippet():
+    user = getpass.getuser()
+    return (f"[PS5GAMES]\n"
+            f"   path = {GAMES}\n"
+            f"   browseable = yes\n"
+            f"   read only = no\n"
+            f"   guest ok = no\n"
+            f"   valid users = {user}\n"
+            f"   force user = {user}\n"
+            f"   create mask = 0666\n"
+            f"   directory mask = 0777\n")
+
+
+def install_service():
+    """Install and enable the boot-time mount service (user scope, no sudo)."""
+    dst = Path.home() / ".config" / "systemd" / "user" / SERVICE_NAME
+    content = (
+        "[Unit]\n"
+        "Description=Mount PS5 game packages for pkgstream\n"
+        "RequiresMountsFor=/mnt/sdb1\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        "RemainAfterExit=yes\n"
+        "KillMode=process\n"
+        f"ExecStart={REPO / 'tools' / 'pkgstream'} mount-all\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    changed = (not dst.exists()) or dst.read_text() != content
+    if changed:
+        dst.write_text(content)
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+    subprocess.run(["systemctl", "--user", "enable", SERVICE_NAME], capture_output=True)
+    return dst, changed
+
+
+def cmd_setup(_args):
+    """Configure the PC side. Does the safe user-level steps; prints the root
+    commands for the rest instead of running sudo unattended."""
+    say("configuring the PC side for pkgstream")
+
+    # 1. State / cache dirs (safe)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    say(f"state dir {STATE_DIR}, cache dir {RUN_DIR}")
+
+    # 2. Boot-time mount service (user scope, safe)
+    dst, changed = install_service()
+    say(f"mount service {'installed' if changed else 'already current'} and enabled: {dst}")
+
+    # 3. pkgmount binary present?
+    if not (PKGMOUNT.exists() and os.access(PKGMOUNT, os.X_OK)):
+        say(f"NOTE: pkgmount binary missing at {PKGMOUNT}")
+        say("  build it: (cd pkgmount && cargo build --release) && cp pkgmount/target/release/pkgmount artifacts/pkgmount")
+
+    # 4. Root-level steps: emit exact commands, do not run sudo here.
+    root_steps = []
+    try:
+        conf = Path("/etc/fuse.conf").read_text()
+        have_allow = any(l.strip() == "user_allow_other"
+                         for l in conf.splitlines() if not l.strip().startswith("#"))
+    except OSError:
+        have_allow = False
+    if not have_allow:
+        root_steps.append("# Let Samba read the FUSE mounts:\n"
+                          "echo user_allow_other | sudo tee -a /etc/fuse.conf")
+
+    tp = subprocess.run(["testparm", "-s"], capture_output=True, text=True)
+    share_ok = tp.returncode == 0 and str(GAMES) in tp.stdout
+    if not share_ok:
+        snippet = REPO / "docs" / "samba-PS5GAMES.conf"
+        snippet.parent.mkdir(parents=True, exist_ok=True)
+        snippet.write_text(samba_share_snippet())
+        root_steps.append(f"# Share the games folder over SMB (snippet written to {snippet}):\n"
+                          f"cat {snippet} | sudo tee -a /etc/samba/smb.conf\n"
+                          f"sudo smbpasswd -a {getpass.getuser()}   # set an SMB password for the share\n"
+                          f"sudo systemctl restart smb 2>/dev/null || sudo systemctl restart smbd")
+        say(f"wrote a ready share snippet to {snippet}")
+        print("\n" + SAMBA_GLOBAL_TUNING + "\n")
+
+    if root_steps:
+        print("\npkgstream: a few steps need root. Run these yourself (review them first):\n")
+        for i, step in enumerate(root_steps, 1):
+            print("\n".join("    " + l for l in step.splitlines()))
+            print()
+    else:
+        say("FUSE and Samba already configured")
+
+    say("done. Next: 'pkgstream doctor' to verify, then 'pkgstream add <game.pkg>'")
+
+
 def main():
     cmds = {"add": cmd_add, "play": cmd_play, "status": cmd_status,
-            "mount-all": cmd_mount_all, "doctor": cmd_doctor}
+            "mount-all": cmd_mount_all, "doctor": cmd_doctor, "setup": cmd_setup}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__)
         sys.exit(2)
