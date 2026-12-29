@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Unit tests for the pure-logic helpers in the pkgstream tool.
+
+Run: python3 tools/test_pkgstream.py
+These touch no network, console, or large files.
+"""
+import struct
+import tempfile
+import unittest
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+pks = SourceFileLoader("pks", str(HERE / "pkgstream")).load_module()
+
+
+class TitleId(unittest.TestCase):
+    def _pkg(self, content_id, magic=b"\x7fFIH"):
+        cnt_at = 0x100
+        buf = bytearray(cnt_at + 64 + 64)
+        buf[0:4] = magic
+        struct.pack_into("<Q", buf, 88, cnt_at)
+        cid = content_id.encode("ascii")
+        buf[cnt_at + 64:cnt_at + 64 + len(cid)] = cid
+        f = tempfile.NamedTemporaryFile(suffix=".pkg", delete=False)
+        f.write(buf)
+        f.close()
+        return f.name
+
+    def test_reads_title_from_content_id(self):
+        pkg = self._pkg("EP1805-PPSA12544_00-HKSILKSONGPS5000")
+        self.assertEqual(pks.title_id(pkg), "PPSA12544")
+
+    def test_rejects_non_package(self):
+        f = tempfile.NamedTemporaryFile(suffix=".pkg", delete=False)
+        f.write(b"not a ps5 package" + b"\0" * 0x100)
+        f.close()
+        with self.assertRaises(SystemExit):
+            pks.title_id(f.name)
+
+
+class KnownCompat(unittest.TestCase):
+    def test_lists_working_and_broken(self):
+        self.assertEqual(pks.known_compat("PPSA34579")[0], "works")
+        self.assertEqual(pks.known_compat("PPSA12544")[0], "broken")
+
+    def test_unlisted_is_none(self):
+        self.assertIsNone(pks.known_compat("PPSA00000"))
+
+
+if __name__ == "__main__":
+    unittest.main()

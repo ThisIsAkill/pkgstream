@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pkgmount:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FUSE dev headers
+        run: sudo apt-get update && sudo apt-get install -y libfuse3-dev pkg-config
+      - name: Build
+        run: cargo build --release --manifest-path pkgmount/Cargo.toml
+      - name: Test
+        run: cargo test --manifest-path pkgmount/Cargo.toml
+
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Byte-compile the tools
+        run: python3 -m py_compile tools/pkgstream tools/pkgmerge.py tools/test_pkgstream.py
+      - name: Unit tests
+        run: python3 tools/test_pkgstream.py
