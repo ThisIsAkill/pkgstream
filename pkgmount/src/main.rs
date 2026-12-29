@@ -19,7 +19,11 @@ use ps5pkgtool::build::source::Source;
 use ps5pkgtool::build::tree::from_pkg;
 use ps5pkgtool::inner::{Decoded, decode_block_into};
 
-const TTL: Duration = Duration::from_secs(1);
+// The mounted package is immutable and the mount is read-only, so attributes
+// and directory entries never change for the life of the mount. A long TTL lets
+// the kernel (and Samba above it) cache metadata instead of re-stat'ing on every
+// open, which cuts a round-trip per file the game touches.
+const TTL: Duration = Duration::from_secs(86_400);
 const BLOCK_CACHE: usize = 64;
 const BLKSIZE: u32 = 128 * 1024;
 
@@ -40,6 +44,9 @@ struct Node {
 struct PkgFs {
     nodes: Vec<Node>,
     files: Vec<FileBytes>,
+    /// File length by file index, parallel to `files`. Lets `read_file` get a
+    /// file's size without scanning every node on each read.
+    file_sizes: Vec<u64>,
     cache: Vec<(usize, Arc<Vec<u8>>)>,
     scratch: Vec<u8>,
     uid: u32,
@@ -86,6 +93,7 @@ impl PkgFs {
                 },
             ],
             files: Vec::new(),
+            file_sizes: Vec::new(),
             cache: Vec::new(),
             scratch: Vec::new(),
             uid: unsafe { libc::getuid() } as u32,
@@ -110,6 +118,7 @@ impl PkgFs {
             FileBytes::Mem(m) => FileBytes::Mem(m.clone()),
             FileBytes::Pkg { dec, offset } => FileBytes::Pkg { dec: dec.clone(), offset: *offset },
         }).collect();
+        fs.file_sizes = files.iter().map(|(_, len, _)| *len).collect();
         for (idx, (path, len, _)) in files.iter().enumerate() {
             let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
             if parts.is_empty() {
@@ -197,8 +206,7 @@ impl PkgFs {
     }
 
     fn read_file(&mut self, file_idx: usize, offset: u64, out: &mut [u8]) -> Result<usize> {
-        let node = self.nodes.iter().find(|n| n.file == Some(file_idx)).context("file node missing")?;
-        let size = node.size;
+        let size = *self.file_sizes.get(file_idx).context("file size missing")?;
         if offset >= size || out.is_empty() {
             return Ok(0);
         }
@@ -275,7 +283,10 @@ impl Filesystem for PkgFs {
         match self.nodes.get(ino as usize) {
             Some(n) if !n.is_dir => {
                 eprintln!("OPEN {}", self.path_of(ino));
-                reply.opened(0, 0)
+                // Immutable content: let the kernel keep the page cache across
+                // opens so re-reads are served from RAM and readahead works,
+                // instead of re-decoding every block on each open.
+                reply.opened(0, fuser::consts::FOPEN_KEEP_CACHE)
             }
             Some(_) => reply.error(libc::EISDIR),
             None => reply.error(libc::ENOENT),
