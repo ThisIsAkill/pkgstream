@@ -199,6 +199,28 @@ def unmount(mnt):
             return
 
 
+def _set_readahead(mnt, kb=8192):
+    """Deepen the kernel read-ahead on a FUSE mount so Samba can prefetch and
+    decode chunks ahead of each network send instead of stalling one small read
+    at a time (measured ~2x the console's streaming throughput). Best-effort:
+    writing the sysfs knob needs root, so if it's not permitted, print the exact
+    one-liner once and carry on."""
+    try:
+        dev = os.stat(mnt).st_dev
+        bdi = f"{os.major(dev)}:{os.minor(dev)}"
+        node = Path(f"/sys/class/bdi/{bdi}/read_ahead_kb")
+        if not node.exists() or int(node.read_text()) >= kb:
+            return
+        try:
+            node.write_text(str(kb))
+            say(f"read-ahead raised to {kb} kB for faster streaming")
+        except PermissionError:
+            say(f"tip: streaming is faster with more read-ahead (one-time, needs root):\n"
+                f"      echo {kb} | sudo tee /sys/class/bdi/{bdi}/read_ahead_kb")
+    except OSError:
+        pass
+
+
 def mount(tid, pkg, hide=()):
     mnt = GAMES / tid
     current = mounted_pkg(mnt)
@@ -223,6 +245,7 @@ def mount(tid, pkg, hide=()):
             die(f"{tid}: pkgmount exited; see {RUN_DIR / f'{tid}.log'}")
         if (mnt / "eboot.bin").exists():
             say(f"{tid}: mounted {Path(pkg).name}")
+            _set_readahead(mnt)
             return True
     die(f"{tid}: mount did not come up; see {RUN_DIR / f'{tid}.log'}")
 

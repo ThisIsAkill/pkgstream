@@ -220,7 +220,12 @@ can stream it without converting the package.
   practical maximum is about 100–110 MB/s, so a 1 GB load takes ~10 s versus
   ~1 s from the PS5 SSD. Expect longer load screens and occasional brief
   hitches during large scene/cutscene swaps. Wired Ethernet is strongly
-  recommended; the PC side decodes at >2 GB/s, so the link is the ceiling.
+  recommended. The PC side is fast (pkgmount decodes at >2 GB/s); in practice
+  the console-side streaming reader, not the PC, is what limits sustained
+  throughput today, so you may see well under the link's theoretical max.
+- pkgstream raises the mount's kernel read-ahead for smoother streaming. If it
+  prints a `sudo tee ... read_ahead_kb` tip, running that once per boot (or via
+  a startup unit) measurably improves texture streaming and cutscene loads.
 - `pkgmount` keeps an LRU of recently decoded blocks (default 256, ≈16 MiB per
   game) so repeated and nearby reads skip re-decoding. If you have RAM to spare
   and a game seeks a lot, raise it with `PKGMOUNT_CACHE_BLOCKS` (e.g. `1024`).

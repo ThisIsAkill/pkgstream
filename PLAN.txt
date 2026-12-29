@@ -384,6 +384,31 @@ Performance (measured 2026-12-29)
   (cp pkgmount/target/release/pkgmount artifacts/pkgmount) after source changes.
   A running mount keeps its old code until it is unmounted and remounted.
 
+LIVE CONSOLE MEASUREMENTS (2026-12-29, streaming Phantom Blade Zero) - these
+correct the earlier "LAN is the ceiling" note above, which was wrong:
+- During real streaming the console pulled only ~21 MB/s (170 Mbit) on a 1 GbE
+  link with SMB2 8 MiB max-read, i.e. ~19% of the LAN. So the stutter the user
+  reported (slow texture streaming, long cutscene stalls) is NOT the network and
+  NOT pkgmount - the same single-threaded FUSE serves a local reader at
+  2.6 GB/s. It is per-request serialization in the SMB transport.
+- Raising the FUSE mount's read-ahead 256 kB -> 8 MiB (sysfs read_ahead_kb)
+  lifted the peak 21 -> 40 MB/s. Real win, but it needs root (sysfs), and the
+  FUSE-init set_max_readahead gets clamped by the kernel's max_max_readahead so
+  it does NOT move the BDI on this kernel. pkgmount still asks for it in init()
+  (harmless, helps where the kernel allows); pkgstream's mount() writes the
+  sysfs knob best-effort and prints the exact sudo one-liner when it can't.
+- use sendfile = no made NO difference (peak stayed ~41 MB/s). Not the cause.
+- Hard ceiling ~40 MB/s is unmoved by prefetch depth or the send path => the
+  residual bottleneck is the CONSOLE-SIDE reader: Blackwire's streaming reader
+  (readerMode "preloaded", memoryCacheBudget 64 MiB) is a homebrew SMB client;
+  its read size / concurrency / cache is almost certainly the cap. Its config is
+  Blackwire's share.conf (setup.settingsFile). DO NOT guess keys in it - get the
+  documented schema before touching it. This is the real frontier for >40 MB/s.
+- Not worth more PC-side effort: pkgmount already serves at GB/s; multi-threaded
+  FUSE (fuser 0.15 is single-threaded) would not help a transport that is
+  console-client-bound. Hardware 2.5 GbE is moot until the console client can
+  fill 1 GbE.
+
 Silksong (PPSA12544) crash - findings and test plan (2026-12-29)
 ----------------------------------------------------------------
 Symptom: boots, renders a pink screen (Unity missing-shader magenta), then
