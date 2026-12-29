@@ -415,6 +415,30 @@ correct the earlier "LAN is the ceiling" note above, which was wrong:
   Blackwire - it is the custom 9021 payload - but flagged ShadowMount+, nanoDNS
   and CheatRunner updates the user can fetch; SMP is the console mount layer and
   worth updating.)
+- "BUILD OUR OWN READER?" assessment (2026-12-29, staged look, no build done):
+  We already build Blackwire from source (artifacts/Blackwire-14.42.elf =
+  build/bw14-13). The startup *preload* reader (reader/preload/source.c) is
+  already tuned and async (BP_HANDLES=64, 256 MiB bw_cache, smb2_*_async +
+  smb2_service). Mid-game streaming goes through the asset/streamreader path:
+  * streamreader/read_plan.c DOES support async AIO with multiple outstanding
+    requests (BW_READ_AIO_MULTIPLE), so AIO-issuing games already pipeline; the
+    ~40 MB/s cap only bites games that pread synchronously one-at-a-time.
+  * streamreader/sequential.h is a prefetch/read-ahead module that already
+    exists but is DELIBERATELY NOT CALLED ("the normal reader deliberately does
+    not call this module") because enabling it safely needs proven control of
+    every cursor/lifetime path and open-description holder - unproven, and wrong
+    = silent game-data corruption.
+  * The actual per-read impl (streamreader/asset_volume_smb.c) is NOT in the
+    source tree (header only); related sources (container_smb.c, read_plan.c,
+    sequential.h, pfs_source.c) are present.
+  * No build toolchain here: PS5_PAYLOAD_SDK unset, no clang-18/LLVM-18.
+  VERDICT: not worth going all-in. The one real lever (sequential prefetch) is
+  gated for correctness, we lack the full reader source and the toolchain, the
+  gain is title-dependent, and the risk is game-data corruption on a working
+  payload. Correct long-term path: this is upstream Blackwire's reader - send a
+  factual note that sequential.h prefetch is disabled and sync-read games cap at
+  ~40 MB/s, and/or adopt a newer Blackwire. pkgstream keeps the shipped
+  read-ahead win and treats ~40 MB/s as the documented console-side ceiling.
 - Not worth more PC-side effort: pkgmount already serves at GB/s; multi-threaded
   FUSE (fuser 0.15 is single-threaded) would not help a transport that is
   console-client-bound. Hardware 2.5 GbE is moot until the console client can
