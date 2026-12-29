@@ -1,0 +1,12 @@
+{
+  "kind": "blackwire-current-ui-checks/1",
+  "passed": true,
+  "tests": 92,
+  "page": {
+    "bytes": 153906,
+    "sha256": "91e4a0bfdcbe46e88326bee74571f0883e45525666b7e70010ce2a1935aa7fd0"
+  },
+  "actualEmbeddedPage": true,
+  "browserActions": 0,
+  "consoleContacted": false
+}

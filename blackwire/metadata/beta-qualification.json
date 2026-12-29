@@ -1,0 +1,98 @@
+{
+  "kind": "blackwire-beta-qualification/2",
+  "version": "v0.3.0-beta.3",
+  "buildId": "blackwire-v0.3.0-beta.3",
+  "application": {
+    "bytes": 6015888,
+    "sha256": "8cebe80fa2510b581df5fa2602ce42bacdccc61cae82a21b3e699954248352a7"
+  },
+  "reader": {
+    "bytes": 875296,
+    "sha256": "0873276751a10ad5eed00a59104597798d9256703fd8e0ab20b742b3c02d87fc"
+  },
+  "runtimeSourceCommit": "fb1e22973c4ef4dfd0fa857ab832fd45621a24ad",
+  "frozenBuildSourceCommit": "6f67792bf7045136abdc8d0510a080b2dff1ae17",
+  "normalSdkBuild": {
+    "passed": true,
+    "commands": 146,
+    "sourceBeforeAfterMatch": true,
+    "privateStartupTrace": false,
+    "privateLaunchTiming": false,
+    "verboseSendDiagnostics": false,
+    "automaticBrowserOpen": false
+  },
+  "focusedHostChecks": {
+    "asanUbsanPassed": true,
+    "mediaCoordinator": {
+      "cases": 16,
+      "checks": 416
+    },
+    "mainWorkerModeledEffects": {
+      "cases": 11,
+      "checks": 1697
+    },
+    "actualBackendToken": {
+      "cases": 8,
+      "checks": 476
+    },
+    "registrationCoreModeledSdkAndDb": {
+      "cases": 17,
+      "checks": 3156
+    },
+    "existingRemoval": {
+      "cases": 31,
+      "checks": 411
+    },
+    "residentStartup": {
+      "cases": 8,
+      "checks": 318
+    },
+    "notFullHostRerunForThisRuntime": true
+  },
+  "uiTests": {
+    "passed": true,
+    "tests": 92,
+    "page": {
+      "bytes": 153906,
+      "sha256": "91e4a0bfdcbe46e88326bee74571f0883e45525666b7e70010ce2a1935aa7fd0"
+    }
+  },
+  "byteIdenticalRelinkVerified": true,
+  "hardware": {
+    "firmwareProfile": "0x13000040",
+    "manualPayloadManagerLoad": true,
+    "automaticMediaRegistrationStatus": "verified",
+    "mediaRegistrationCalls": 1,
+    "mediaRegistrationMode": "public_batch",
+    "mediaReservationReleased": true,
+    "physicalMediaTileOpenConfirmed": false,
+    "games": [
+      {
+        "titleId": "PPSA03098",
+        "game": "Dead Island 2",
+        "source": "extracted",
+        "startupFiles": 175,
+        "startupBytes": 341681824,
+        "userReportedMenu": true,
+        "userReportedUninstall": true,
+        "catalogRemovedObserved": true
+      },
+      {
+        "titleId": "PPSA15508",
+        "game": "The Last of Us Part II Remastered",
+        "source": "extracted",
+        "startupFiles": 174,
+        "startupBytes": 151899430,
+        "processObserved": true,
+        "userReportedPlayAreaSetup": true
+      }
+    ],
+    "controllableGameplayConfirmed": false,
+    "controlledCurrentArtifactSpeedupEstablished": false,
+    "reporterFirmware1001Confirmed": false,
+    "earlierShutdownCauseEstablished": false
+  },
+  "privateLogsIncluded": false,
+  "externalConsoleLibrariesIncluded": false,
+  "gameContentIncluded": false
+}

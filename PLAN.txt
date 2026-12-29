@@ -1,0 +1,314 @@
+PKG STREAMING PROJECT — PLAN / HANDOFF
+======================================
+
+Goal
+----
+Play PS5 `.pkg` games stored on the PC directly on the PS5 over the LAN, without
+extracting the package or permanently installing the game to PS5 storage.
+
+User flow target:
+  1. Put a game `.pkg` on the PC.
+  2. Run the PC tool to expose it as a virtual game folder inside the Samba share.
+  3. On the PS5, Blackwire lists/prepares/launches the game from that folder.
+  4. Bulk game data is read from the `.pkg` on demand over SMB while playing.
+
+
+
+
+Tuning applied 2026-12-28 18:40
+-------------------------------
+- Blackwire reader rebuilt as bw14-09: 256 MB payload cache (4096 x 64 KiB,
+  was 64 MB), 4 MiB coalesced SMB preads (was 1 MiB), 64 open SMB handles
+  (was 16). Reader hash 4f3065ee...; Phantom Blade Zero prepared copy upgraded
+  and launch-tested (started + closed cleanly). Silksong copy still has old
+  reader 6007... and needs a Send upgrade when revisited.
+- Tuned Samba config written to /home/spike/.config/ps5games-smb.conf:
+  use sendfile=yes, socket options TCP_NODELAY IPTOS_LOWDELAY SO_KEEPALIVE,
+  aio read/write size=1. Backup: ps5games-smb.conf.bak. Needs sudo install:
+  sudo cp /home/spike/.config/ps5games-smb.conf /etc/samba/smb.conf && sudo systemctl restart smb
+
+Performance notes (2026-12-28 18:30)
+----------------------------------
+- PC reads through pkgmount FUSE: ~600 MB/s - 1 GB/s (dd 256 MB).
+- PC reads through Samba over localhost: ~640 MB/s.
+- PS5 is on eth0 192.168.1.143; PC enp42s0 is 1 Gbps full duplex.
+  During Phantom Blade Zero play pkgmount served ~34.5 GB total, averaging
+  near ~90-100 MB/s -> this is essentially the 1 GbE line-rate ceiling.
+- Therefore long load screens and cutscene hitches are mostly bandwidth-bound:
+  a 1 GB load takes ~10 s over 1 GbE instead of ~1 s from PS5 SSD.
+- Blackwire already uses 64 KiB cache blocks, 64 MB payload cache and up to
+  1 MiB coalesced SMB preads; Samba defaults include aio read size=1, smb2 max
+  read 8 MiB. Remaining small gains possible: increase Blackwire cache/coalesce,
+  enable Samba sendfile/TCP tuning, or keep hot files local on console.
+
+UPDATE 2026-12-28 18:14 — second package works, Silksong still has pink-screen crash
+-------------------------------------------------------------------------------
+- Mounted Phantom Blade Zero pkg (PPSA34579, 133 GB, FinalizedDebug, only 185
+  inner files) with pkgmount at /mnt/sdb1/PS5GAMES/PPSA34579. Log:
+  /tmp/pkgmount-pbz.log, pid /tmp/pkgmount-pbz.pid.
+- Prepared with Blackwire (121 startup files / 363 MB; 199 total entries) and
+  launched. It is running >2 minutes, 6.7 GB RAM, 71 threads, and pkgmount has
+  served >4.2 GB of decoded reads from the pkg — no crash and MDBG monitor
+  expired without error. USER CONFIRMED ON TV: Phantom Blade Zero is working
+  and playable directly from the .pkg over SMB. This proves the pkg -> FUSE ->
+  SMB -> Blackwire path works end to end.
+- Silksong still shows a pink screen after the splash image and crashes around
+  46 s with SIGSEGV fault address 0x10, RIP in eboot (e.g. 0x9abcde10 /
+  0x1977c5e10 / 0x1d7229e10). It streams ~1.6 GB then stalls/crashes. This is
+  title-specific so far, likely tied to Silksong's Unity/AMPR/fakelib or asset
+  loading rather than the generic pkgmount/Blackwire plumbing.
+- Extra fixes since the first draft:
+  * reader source.c: case-insensitive manifest path fallback.
+  * lifecycle.c: ignore ShadowMountPlus 1.17beta13b's new post-exit line
+    "[GAME] sandbox remains after exit grace; finalizing: PPSA12544" which had
+    invalidated process discovery, leaving handoff files root-only 0600 and
+    causing game PRX_PROCESS_STARTUP_FAILURE (EACCES errno 13 on selection).
+  * preload_bundle.c predecessor pins added for our dev reader hashes
+    (cd3ec... 882752, 1b529... 883040); current reader hash is 6007a90b... .
+  * Clean re-prepare after pkgmount rename: Silksong local copy now has proper
+    uppercase Il2CppUserAssemblies.prx + consistent uppercase manifest. Old
+    failed handoff files in fakelib2 must be removed before next launch:
+    rm -f fakelib2/blackwire-reader.selection .share .projection
+  * Diag log added in preload runtime.cpp: [BWMATCH] lines to klog for /app0
+    opens returning <=0 (useful if Silksong misses an asset path).
+- Still running at time of writing: Phantom Blade Zero (PPSA34579 pid 252).
+  Silksong (PPSA12544) is prepared and registered, waiting for further title
+  debugging. pkgmount instances: Silksong pid in /tmp/pkgmount-silksong.pid,
+  PBZ pid in /tmp/pkgmount-pbz.pid.
+
+CURRENT STATUS (2026-12-28 18:20): PHANTOM BLADE ZERO CONFIRMED WORKING!
+Phantom Blade Zero (PPSA34579) is confirmed playable directly from its 133 GB
+.pkg on the PC over SMB, using pkgmount + patched Blackwire on PS5 14.42.
+Silksong (PPSA12544) still gets past startup but shows a pink screen and crashes
+after ~46s; it is a title-specific remaining issue. The notes below are kept for
+history, hardening and polish.
+
+Important fix discovered: Silksong's eboot asks for
+`Media/Modules/Il2CppUserAssemblies.prx` (capital C) while the package stores
+`Media/Modules/Il2cppUserAssemblies.prx` (lowercase c). The PS5 internal FS is
+case-sensitive, so the IL2CPP module failed to load -> SIGSEGV RIP=0 in eboot.
+This is the same known Silksong case bug reported in ampr-emu-ng issue #15 and
+ShadowMountPlus issue #173. pkgmount now exposes the file as
+`Il2CppUserAssemblies.prx`. For the already-prepared Blackwire copy (made before
+that pkgmount fix), the file was copied to the uppercase name manually on the
+PS5; a fresh Blackwire Send from the fixed pkgmount will do this correctly.
+
+Project layout
+--------------
+/home/spike/Documents/Coding/pkgstream/
+  PLAN.txt                         this file
+  pkgmount/                        Rust FUSE tool + vendored P5KG decoder
+    src/main.rs                    pkgmount implementation
+    vendor/ps5pkgtool/             modified P5KG reader library (lib-only deps)
+    Cargo.toml / Cargo.lock
+  blackwire/                       patched BlackwireSMB v0.3.0-beta.3 source
+  artifacts/
+    pkgmount                       built pkgmount binary
+    Blackwire-14.42.elf            built Blackwire with 14.42 startup patches
+
+Working directory used during prototype: /home/spike/Documents/Coding/pkgstream
+Original scratch clones also exist in /tmp/bwbuild/{blackwire,P5KG,ps5-sdk}
+(build outputs are under /tmp/bwbuild/blackwire/build/bw14-04/).
+
+Environment
+-----------
+PC:          192.168.1.141
+PS5:         192.168.1.143 (firmware 14.42, jailbroken/ElNino/kstuff active)
+Game:        Hollow Knight: Silksong, PPSA12544
+Source PKG:  /mnt/sdb1/PS5GAMES/EP1805-PPSA12544_00-HKSILKSONGPS5000.pkg
+Samba share: //192.168.1.141/PS5GAMES  path=/mnt/sdb1/PS5GAMES
+Samba user:  spike (password was set; guest off, read/write)
+PS5Share:    ShadowMountPlus, Payload Manager, ps5upload, Blackwire all running
+
+One-time host prerequisites already done on PC:
+  sudo ufw allow from 192.168.1.0/24 to any port 445 proto tcp
+  echo user_allow_other | sudo tee -a /etc/fuse.conf
+
+Part 1 — pkgmount (works)
+------------------------
+- Rust tool using P5KG's package/NAPS/Kraken decoder.
+- Opens a `.pkg` (FinalizedDebug package), builds an in-memory tree of all
+  2,190 files including CNT `sce_sys` entries (param.json, icons, etc.).
+- Exposes the tree as a read-only FUSE filesystem with on-demand decoding and a
+  64 x 128 KiB NAPS block cache. No full extraction is written.
+- Mount test verified `eboot.bin` and `Media/globalgamemanagers` SHA-256 match
+  the package contents exactly.
+- Path normalization: `Media/Modules/Il2cppUserAssemblies.prx` is exposed to
+  Blackwire/PS5 as `Media/Modules/Il2CppUserAssemblies.prx` because the game
+  requests the capital-C name. (Implemented in src/main.rs PkgFs::new.)
+- Mounted at /mnt/sdb1/PS5GAMES/PPSA12544 and served through Samba to the PS5.
+
+Build:
+  cd /home/spike/Documents/Coding/pkgstream/pkgmount
+  cargo build --release
+
+Run for Silksong:
+  ./target/release/pkgmount --allow-other \
+    /mnt/sdb1/PS5GAMES/EP1805-PPSA12544_00-HKSILKSONGPS5000.pkg \
+    /mnt/sdb1/PS5GAMES/PPSA12544
+
+Current running instance: PID in /tmp/pkgmount-silksong.pid, log
+/tmp/pkgmount-silksong.log. (If remounting: kill PID, `fusermount3 -u
+/mnt/sdb1/PS5GAMES/PPSA12544`, then run the command above.)
+
+SMB verification:
+  smbclient //192.168.1.141/PS5GAMES -U 'spike%<password>' -m SMB3 \
+    -c 'get PPSA12544\sce_sys\param.json /tmp/param-smb.json'
+
+Known limitation: pkgmount currently takes one PKG and one mountpoint. A future
+daemon should scan a folder of `.pkg`s and expose each as a subfolder.
+
+Part 2 — Blackwire on firmware 14.42 (startup fixed, reader still crashing)
+-------------------------------------------------------------------------
+Blackwire v0.3.0-beta.3 is only qualified on 13.00. Patches applied in
+/home/spike/Documents/Coding/pkgstream/blackwire:
+
+1. Rebuilt with the newer PS5 payload SDK at
+   /home/spike/Documents/Coding/returnal-health/sdk and system clang 23.
+   Build helper symlinks in /tmp/bwbuild/bin18:
+     clang-18 -> /usr/bin/clang, ld.lld-18, llvm-ar-18, llvm-objcopy-18,
+     llvm-nm-18, llvm-readelf-18.
+
+2. vendor/sdk-runtime/source/crt/kernel.c:
+   Added 14.00/14.10/14.20/14.22/14.23/14.40/14.42 kernel address table
+   (offsets copied from current ps5-payload-dev/sdk crt/kernel.c).
+   Without this, original Blackwire exited immediately (kernel init -ENOSYS).
+
+3. src/blackwire/streamreader/diagnostics/game_stop_identity.h:
+   BW_STOP_PROFILE_FW = 0x14420001 (this PS5 reports kernel_get_fw_version()
+   = 0x14420001). BW_STOP_PROFILE_RECORD stays 1096 (the kernel's sysctl
+   kinfo_proc records are 1096 bytes even though this SDK header's sizeof says
+   1088; verified by a test payload).
+
+4. Runtime manifest pins were updated automatically for kernel.c:
+   vendor/sdk-runtime/runtime-source.json, metadata/dependencies.json,
+   metadata/source-manifest.json.
+
+5. Embedded reader `libSceAmpr.sprx` is rebuilt as part of Blackwire:
+   health now reports readerSha256
+   cd3ec21ca7127ad5b8ece9d3a1f1d07c6c35ec462fa470b08e4b8ba97e5a77e3
+   (original release was 087327...).
+
+Rebuild command:
+  cd /home/spike/Documents/Coding/pkgstream/blackwire
+  PATH=/tmp/bwbuild/bin18:$PATH python3 tools/build.py --build \
+    --name bw14-05 --sdk /home/spike/Documents/Coding/returnal-health/sdk \
+    --jobs 8 --allow-source-changes
+  # output: build/bw14-05/dist/Blackwire.elf
+
+Load on PS5:
+  Send ELF to 192.168.1.143:9021 (elfldr), e.g. raw socket send + shutdown
+  write. If replacing a running Blackwire, first kill its PID via ps5upload
+  built-in shell `kill <pid>` (or reboot/restart payloads), then send.
+  Health check: curl http://192.168.1.143:5918/health
+  Web UI / API: http://192.168.1.143:5918/
+
+Blackwire API state/control used:
+  GET /api/state
+  POST /api/setup  JSON {server:"192.168.1.141",share:"PS5GAMES",share2:"",
+       smbUser:"spike",smbPassword:"<password>",keepCredentials:false,
+       revision:<state.setup.revision>}  header X-Blackwire-Token:
+       <state.setup.token>
+  POST /api/refresh {}
+  POST /api/send  JSON {name:"PPSA12544", libraryGeneration:<lib.gen>,
+       settingsRevision:<setup.rev>, sourceBinding:"PPSA12544_<64hex>"}
+       header X-Blackwire-Token
+  POST /api/play  same JSON as send
+  POST /api/close JSON string containing runId (not yet tested)
+
+Verified working on 14.42:
+- Blackwire resident starts, health OK, web API works.
+- SMB connection check and library scan discovers pkgmount folder PPSA12544
+  with title/icon (166 requests, cover loaded).
+- `/api/send` prepared startup files from SMB: 214 MB copied, 2,190-file index
+  built, 2,145 streamed entries, reader/dashboard registration succeeded after
+  removing the pre-existing native install.
+- Note: native ShadowMountPlus Silksong install was uninstalled because
+  Blackwire registration refuses an existing title entry with no mount.lnk.
+  Reinstall from the PKG via ShadowMountPlus if native is needed again.
+- `/api/play` launches the game; ShadowMountPlus/Blackwire mounts fakelib2 and
+  starts eboot. First streamed read works:
+    Media/globalgamemanagers, 315,428 bytes, decoded from .pkg over SMB;
+    first 64 KiB SHA-256 matches 3b4598cf... (full file matches P5KG extract).
+  The fake libSceAmpr logs init phases 1-6 success and first-positive-remote-v1.
+
+Resolved crash:
+- Before the case fix the game crashed right after the first streamed file:
+  SIGSEGV RIP=0, fault address 0, backtrace in eboot.bin (not a 14.42 reader
+  failure). Root cause was the case-sensitive module filename mismatch above.
+- After copying/renaming the local module to `Il2CppUserAssemblies.prx` (or
+  exposing that name from pkgmount), the game passed startup and stayed alive,
+  streaming from the PKG.
+- On the current prepared copy, local file
+  `/data/blackwire/games/PPSA12544_.../Media/Modules/Il2CppUserAssemblies.prx`
+  was copied from the lowercase file via PS5 shell `cp`. pkgmount now emits the
+  uppercase name, so future reparations do not need this manual step.
+
+Part 3 — Remaining work (next steps)
+------------------------------------
+A. [DONE] Silksong startup crash fixed by uppercase module filename. Kept
+   below as reference for further 14.42 debugging if other titles fail.
+   Ideas/investigation if needed later:
+   1. Determine exact faulting call. Enable/collect more diagnostics from
+      fake libSceAmpr via `[AMPR_EMU]` klog (kernelDebugLogf); check which game
+      call happens right after first `Media/globalgamemanagers` read. It may be
+      a missing/newer libSceAmpr export, a sync read/open hook issue, or an
+      AMPR APR/AMM emulation path.
+   2. Inspect Silksong eboot's libSceAmpr imports (eboot is PS5 SELF, magic
+      0xEEF51454) and compare with exports of `libSceAmpr.prx` built in
+      blackwire/build/<name>/reader/libSceAmpr.prx (ELF). Look for missing NIDs
+      on 14.42 or ABI differences vs system libSceAmpr (system file is encrypted
+      SELF, 17,133 bytes; fake image is 882,752 bytes with embedded reader).
+   3. Check whether the crash also happens when Silksong is installed natively
+      via ShadowMountPlus (to rule out title/pkg issue) before spending more
+      time in Blackwire.
+   4. Review `vendor/ampr/src/ampr_libkernel_hook.cpp` and reader_patch.py
+      detour logic against 14.42 libkernel function prologues/symbols; hooks
+      all reported installed (phase 5/6 result 0), but an unhandled new path
+      could still call null.
+   5. Consider building Blackwire with the original LLVM 18 toolchain if a
+      clang 23/codegen or ABI difference in the embedded reader is suspected
+      (native_profile windows for the late reader were built for LLVM 18, and
+      our rebuild changed reader layout/hash).
+   6. If early preload path is too hard, try the late-reader path (disable
+      BW_NATIVE_PRELOAD in app build) and port `native_profile.c` windows/
+      offsets to 14.42; note those offsets are currently 13.00-specific.
+
+B. Once gameplay works (already running; harden next):
+   - Verify actual game menu/load from streamed `.pkg` visually on PS5; check
+     read throughput and whether pkgmount block cache needs tuning (currently
+     64 blocks, no background readahead; SMB client uses small random reads).
+   - Make the prepared copy consistent with the fixed virtual filename: either
+     keep the manual uppercase local copy or do a clean Blackwire re-prepare
+     (uninstall/re-send) now that pkgmount exposes `Il2CppUserAssemblies.prx`.
+   - Add a user-friendly `pkgmount` mode to scan all `.pkg` files in a folder
+     and expose a shared directory tree; optionally auto-mount on boot.
+   - Add simpler Blackwire setup/launch helper script (or integrate with
+     existing tools) and document exact UI steps for users.
+   - Handle package formats other than FinalizedDebug if needed; pkgmount
+     currently uses P5KG `from_pkg` (default passcode zeros), supports NAPS
+     decoded packages. Encrypted retail/pkg passcodes not yet supported.
+   - Clean up test artifacts on PS5 (/data/fwtest.txt, /data/kinfo-test.txt,
+     /data/blackwire-fwtest.txt, /data/sys-*.sprx) when done.
+   - Re-test after reboot (Blackwire must be reloaded; pkgmount must be started
+     on PC; Samba/UFW/fuse config must persist).
+
+Key commands / paths
+--------------------
+- PS5 engine API (user app):
+  http://127.0.0.1:46863/api/ps5/...?host=192.168.1.143
+  (process/list, shell/run POST {addr,cmd}, fs/get, list-dir, klog)
+- PS5 shell built-ins include `ps`, `kill <pid>`, `klog -n N`, `cp`, `rm`.
+- ShadowMountPlus API: http://192.168.1.143:10101/api/v1/...
+- Blackwire web: http://192.168.1.143:5918/  (health at /health)
+- P5KG CLI binary: /tmp/bwbuild/p5kg-bin/P5KG-v0.2.3-linux-x86_64/ps5pkgtool
+- Samba share accessible from PC at //192.168.1.141/PS5GAMES
+- PS5 wake packet: UDP 9302 to 192.168.1.143, text packet:
+    WAKEUP * HTTP/1.1
+    client-type:vr
+    auth-type:R
+    model:w
+    app-type:r
+    user-credential:<redacted>
+    device-discovery-protocol-version:00030010
+  (uses Chiaki registration key <redacted>)

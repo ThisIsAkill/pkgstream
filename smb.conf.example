@@ -1,0 +1,25 @@
+[global]
+   workgroup = WORKGROUP
+   server string = PS5 Game Share
+   security = user
+   map to guest = Bad User
+   server min protocol = SMB2
+   load printers = no
+   printing = bsd
+   printcap name = /dev/null
+   disable spoolss = yes
+   use sendfile = yes
+   socket options = TCP_NODELAY IPTOS_LOWDELAY SO_KEEPALIVE
+   aio read size = 1
+   aio write size = 1
+
+[PS5GAMES]
+   # Directory containing your pkgmount mount points / virtual game folders.
+   path = /path/to/PS5GAMES
+   browseable = yes
+   read only = no
+   guest ok = no
+   valid users = YOUR_USER
+   force user = YOUR_USER
+   create mask = 0666
+   directory mask = 0777

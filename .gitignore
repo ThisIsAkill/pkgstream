@@ -1,0 +1,10 @@
+# Build outputs
+pkgmount/target/
+blackwire/build/
+*.o
+*.tmp
+*.bak
+
+# OS / editor
+.DS_Store
+__pycache__/

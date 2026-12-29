@@ -1,0 +1,35 @@
+{
+  "kind": "blackwire-public-relink-summary/1",
+  "passed": true,
+  "stripObjectCopies": 167,
+  "files": 179,
+  "archive": {
+    "bytes": 8069686,
+    "sha256": "edc63b7ee75c6c5d0db1b09269f9bc65b0ce30031ee23d0703a5088ec95503f0"
+  },
+  "originalPackage": {
+    "bytes": 6015888,
+    "sha256": "8cebe80fa2510b581df5fa2602ce42bacdccc61cae82a21b3e699954248352a7"
+  },
+  "cleanMaterialRelinkPackage": {
+    "bytes": 6015888,
+    "sha256": "8cebe80fa2510b581df5fa2602ce42bacdccc61cae82a21b3e699954248352a7"
+  },
+  "allocatedExecutableBytesIdentical": true,
+  "runtimeRelocationSemanticsUnchanged": true,
+  "byteIdenticalRelinkPackage": true,
+  "originalRawObjectsPreserved": true,
+  "privateMarkers": 0,
+  "fullCleanBuildPlusFocusedRepair": false,
+  "consoleContacted": false,
+  "published": false,
+  "asset": "Blackwire-relink-materials.tar.gz",
+  "rawPrivateObjectsIncluded": false,
+  "stripRecipe": [
+    "llvm-objcopy-18",
+    "--strip-debug",
+    "{INPUT}",
+    "{OUTPUT}"
+  ],
+  "linkRecipe": "Blackwire-relink/application-link.json"
+}

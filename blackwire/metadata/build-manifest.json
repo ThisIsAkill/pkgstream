@@ -1,0 +1,47 @@
+{
+  "kind": "blackwire-standalone-beta-build/2",
+  "product": "Blackwire",
+  "version": "v0.3.0-beta.3",
+  "artifact": "Blackwire.elf",
+  "runtimeBuildId": "blackwire-v0.3.0-beta.3",
+  "runtimeSourceCommit": "fb1e22973c4ef4dfd0fa857ab832fd45621a24ad",
+  "frozenBuildSourceCommit": "6f67792bf7045136abdc8d0510a080b2dff1ae17",
+  "package": {
+    "bytes": 6015888,
+    "sha256": "8cebe80fa2510b581df5fa2602ce42bacdccc61cae82a21b3e699954248352a7"
+  },
+  "reader": {
+    "bytes": 875296,
+    "sha256": "0873276751a10ad5eed00a59104597798d9256703fd8e0ab20b742b3c02d87fc"
+  },
+  "page": {
+    "bytes": 153906,
+    "sha256": "91e4a0bfdcbe46e88326bee74571f0883e45525666b7e70010ce2a1935aa7fd0"
+  },
+  "frozenBuildSourceManifest": {
+    "bytes": 93652,
+    "sha256": "b5849cc3c10caaaa797554083ca5045bdfe7ed53347f8ff7c66d6a6f84cbfc0d"
+  },
+  "runtimeRebuiltForReleasePackaging": false,
+  "normalSdkBuildPassed": true,
+  "sourceBeforeAfterMatch": true,
+  "commands": 146,
+  "standaloneWeb": true,
+  "nativeFrontendIncluded": false,
+  "compressedFormats": [
+    "unsigned-contiguous-d32-pfs",
+    "pfsc-pfs",
+    "one-file-pfs-wrapper",
+    "contiguous-exfat",
+    "pfsc-exfat"
+  ],
+  "payloadCacheBytes": 67108864,
+  "hardwareRecord": "metadata/beta-qualification.json",
+  "byteIdenticalRelinkVerified": true,
+  "privateStartupTraceIncluded": false,
+  "privateLaunchTimingIncluded": false,
+  "verboseSendDiagnosticsIncluded": false,
+  "privateBuildLogsIncluded": false,
+  "externalConsoleLibrariesIncluded": false,
+  "gameContentIncluded": false
+}
