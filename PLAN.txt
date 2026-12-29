@@ -364,6 +364,35 @@ Performance (measured 2026-12-29)
   (cp pkgmount/target/release/pkgmount artifacts/pkgmount) after source changes.
   A running mount keeps its old code until it is unmounted and remounted.
 
+Silksong (PPSA12544) crash - findings and test plan (2026-12-29)
+----------------------------------------------------------------
+Symptom: boots, renders a pink screen (Unity missing-shader magenta), then
+SIGSEGV in game code (fault addr 0x10, RIP ~0xcb409e10) at ~46 s. Reader logs
+0 failed reads. Crashes identically on the un-backported updated package, so it
+is not a streaming/fakelib-in-pkg problem. Ruled out on the PC this session:
+  - No PackageCmdLineArgs.txt (any case) in our package -> the ShadowMountPlus
+    #173 "packagecmdlineargs.txt case -> waits for dev tools" hang does not apply.
+  - Il2CppUserAssemblies.prx is correctly cased (pkgmount maps it).
+  - AnyPS5 #726's ~40 s save-load crash + APS5_STORE_AT_FLIP=1 fix is an AGC GPU
+    EMULATION bug on a PC runtime; our game runs on the real PS5 GPU, so it does
+    not apply. (PR leads there are AnyPS5 renderer fixes, not console fixes.)
+Leading hypothesis: console-side graphics. The only difference from the working
+title (Phantom Blade Zero bundles only libSceAmpr.sprx) is that Silksong's
+backport bundles graphics libs (libSceAgc / libSceAgcDriver / libScePsml) in the
+console fakelib2; a pink screen points at shader/graphics init on FW 14.42.
+Test plan (needs the console; >=2 runs must agree):
+  1. Confirm the crash signature is stable (2 runs, same RIP/fault/timing).
+  2. Vary Silksong's per-game ShadowMount+ fakelib mode: default -> emulators
+     -> disabled, 2 runs each. ShadowMountPlus #173 fixed a black screen with
+     "Emulators only" on FW 13.60. NOTE our earlier finding that "emulators"
+     stopped the Blackwire reader loading - reconcile before trusting a result.
+  3. Inspect the console fakelib2 for Silksong: which libSceAgc*/libScePsml are
+     present, and whether they are 14.42-matched or backported from another FW.
+  4. At the crash, pull the ShadowMount+ debug-log and kernel-log and identify
+     the last module/call before the fault (is it in a graphics lib?).
+References used as facts only (not code): drakmor/ShadowMountPlus#173,
+boykopovar/AnyPS5#726, drakmor/ampr_emu#9.
+
 Key commands / paths
 --------------------
 - PS5 engine API (user app):

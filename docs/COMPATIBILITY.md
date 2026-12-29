@@ -22,7 +22,7 @@ yet".
 | Title ID | Name | Status | Notes |
 |----------|------|--------|-------|
 | PPSA34579 | Phantom Blade Zero | works | Streams and plays. No per-game setup needed. |
-| PPSA12544 | Hollow Knight: Silksong | broken | Pink screen then SIGSEGV in game code (fault addr 0x10), reader reports 0 failed reads. Crashes the same on the un-backported updated package, so it is not a streaming or fakelib problem. Under investigation. |
+| PPSA12544 | Hollow Knight: Silksong | broken | Pink screen then SIGSEGV in game code (fault addr 0x10), reader reports 0 failed reads. Crashes the same on the un-backported updated package, so it is not a streaming or fakelib-in-package problem. Leading theory: console-side graphics libs (libSceAgc/libSceAgcDriver/libScePsml) on FW 14.42 — Phantom Blade Zero, which works, bundles no graphics libs. See PLAN.txt for the test plan. |
 
 ## Adding an entry
 
