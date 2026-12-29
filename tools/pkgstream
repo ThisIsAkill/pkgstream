@@ -335,6 +335,45 @@ def prepare(tid, sig, state):
     die(f"{tid}: preparation did not finish")
 
 
+# ---------- compatibility / crash reporting ----------
+
+COMPAT = REPO / "docs" / "COMPATIBILITY.md"
+
+
+def known_compat(tid):
+    """(status, notes) for tid from docs/COMPATIBILITY.md, or None if not listed."""
+    try:
+        lines = COMPAT.read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 4 and cells[0] == tid:
+            return cells[2].lower(), cells[3]
+    return None
+
+
+def crash_report():
+    """The tail of ShadowMount+'s debug log around the most recent crash, or ''.
+    Used to explain a game that exits immediately instead of leaving a blank screen."""
+    body = json.dumps({}).encode()
+    req = urllib.request.Request(f"{SMP}/debug-log", body, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=6) as r:
+            content = json.loads(r.read() or b"{}").get("content", "")
+    except Exception:  # noqa: BLE001 - reporting a crash must not itself fail the run
+        return ""
+    lines = content.splitlines()
+    markers = ("sigsegv", "sigabrt", "signal ", "page fault", "backtrace", "coredump", " crash")
+    hits = [i for i, l in enumerate(lines) if any(m in l.lower() for m in markers)]
+    if not hits:
+        return ""
+    start = hits[-1]
+    return "\n".join(lines[start:start + 12])
+
+
 # ---------- commands ----------
 
 def cmd_add(args):
@@ -369,6 +408,10 @@ def cmd_play(args):
     state = load_state()
     if tid not in state:
         die(f"{tid} was never added; run: pkgstream add <game.pkg>")
+    compat = known_compat(tid)
+    if compat and compat[0] == "broken":
+        say(f"WARNING: {tid} is marked broken in COMPATIBILITY.md: {compat[1]}")
+        say("launching anyway, but a crash here is the game, not your setup")
     entry = state[tid]
     mount(tid, entry["pkg"], entry.get("hide", []))
     ensure_blackwire()
@@ -387,7 +430,14 @@ def cmd_play(args):
             last = op.get("message", "")[:40]
             say(f"  {op.get('message', '')[:150]}")
         if not op.get("active"):
-            say(f"{tid}: game exited after {int(time.time() - start)} s")
+            elapsed = int(time.time() - start)
+            say(f"{tid}: game exited after {elapsed} s")
+            if elapsed < 30:
+                report = crash_report()
+                if report:
+                    say("this looks like a game-side crash (not streaming):")
+                    for l in report.splitlines():
+                        print(f"    {l[:150]}")
             return
     say(f"{tid}: running")
 
