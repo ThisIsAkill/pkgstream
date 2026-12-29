@@ -17,24 +17,53 @@ Confirmed working on PS5 firmware **14.42** with **Phantom Blade Zero**
 
 ---
 
-## Quick start: one command per game
+## Fastest path
+
+On the PC, once (configures FUSE, Samba and the boot-time mount service, then
+tells you if anything still needs doing):
+
+    tools/pkgstream setup
+    tools/pkgstream doctor
+
+With the PS5 jailbroken and its payloads loaded (see below), one command per game:
 
     tools/pkgstream add  path/to/game.pkg [--update path/to/update.pkg]
     tools/pkgstream play PPSA12345
     tools/pkgstream status
+    tools/pkgstream doctor      # when anything misbehaves
+
+`setup` does the safe steps itself and prints the exact root commands for the
+rest. `doctor` checks every link in the chain (PC config, the PS5, kstuff,
+ShadowMount+, Blackwire, each game's mount) and says what is wrong and how to
+fix it — run it first whenever something does not work.
 
 `add` applies the update (if given), mounts the package under the shared folder,
 and prepares it in Blackwire. It recovers by itself when a game's package changed
 or a crashed run left files behind (old PS5 files are moved to
-/data/pkgstream-backup, never deleted). `play` re-checks and launches.
+/data/pkgstream-backup, never deleted). `play` re-checks, warns if the title is
+known broken (see [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)), and launches.
 
-To mount every added game at login/boot:
+Settings come from the environment: PKGSTREAM_PS5 (PS5 address), PKGSTREAM_GAMES
+(shared folder), PKGSTREAM_ENGINE (ps5upload engine, used for PS5 shell commands).
 
-    cp tools/pkgstream-mounts.service ~/.config/systemd/user/
-    systemctl --user enable --now pkgstream-mounts.service
+## Troubleshooting
 
-Settings: PKGSTREAM_PS5 (PS5 address), PKGSTREAM_GAMES (shared folder),
-PKGSTREAM_ENGINE (ps5upload engine, used for PS5 shell commands).
+Run `tools/pkgstream doctor`. Each line it prints maps to a fix:
+
+| doctor says | meaning | fix |
+|-------------|---------|-----|
+| `FAIL PS5 reachable` | the PS5 is off, in rest, or rebooted | wake it; if it was on it may have crashed — re-run the jailbreak |
+| `FAIL FUSE allow_other` | Samba can't read the mounts | `echo user_allow_other \| sudo tee -a /etc/fuse.conf` |
+| `FAIL Samba (smbd)` | the SMB server isn't running | `sudo systemctl start smb` (or `smbd`) |
+| `FAIL SMB share` | no share exports the games folder | run `setup` and apply the printed snippet |
+| `FAIL ShadowMount+ (10101)` | it won't start | you are on the wrong kstuff — use the official **kstuff-ng v1.06 (14xx)**, not the unofficial "fastrace" build |
+| `WARN kstuff` | no kstuff detected | load the official kstuff first (it's first in the autoload list) |
+| `WARN Blackwire … Media not_idle` | registration needs an idle console | leave the PS5 on the dashboard (no game running) and retry |
+| `FAIL game … not mounted` | the mount isn't up | `pkgstream play <TID>` or `pkgstream mount-all` |
+
+If a game starts and then immediately quits, `play` prints the ShadowMount+
+crash log: a crash there is the game, not your setup (streaming does not change
+how the game runs once it starts).
 
 ## Quick start
 
@@ -107,10 +136,14 @@ Use the prebuilt ELF:
 artifacts/Blackwire-14.42.elf
 ```
 
-Load it as a payload via Payload Manager/elfldr/Payload Manager (for example send the ELF to
-the PS5's elfldr on port `9021`). The PS5 needs a working jailbreak with
-**kstuff** and **ShadowMountPlus** running first. Blackwire must be loaded again
-after a reboot.
+Load it as a payload via Payload Manager/elfldr (for example send the ELF to
+the PS5's elfldr on port `9021`). The PS5 needs a working jailbreak with the
+**official kstuff-ng v1.06 (14xx)** and **ShadowMountPlus** running first — the
+unofficial "fastrace" kstuff build does not work (ShadowMount+ refuses to start
+and it is crash-prone). The recommended payload order in Payload Manager's
+autoloader is: kstuff → nanodns → ShadowMount+ → ps5upload → Blackwire, so the
+whole console side comes up on its own after the jailbreak. Blackwire must be
+loaded again after a reboot (`pkgstream add`/`play` send it automatically).
 
 Open the Blackwire web UI on your LAN:
 
@@ -164,10 +197,12 @@ can stream it without converting the package.
 - `pkgmount` has a small built-in case fix for Silksong's
   `Media/Modules/Il2CppUserAssemblies.prx`; Blackwire also performs a bounded
   case-insensitive manifest lookup.
-- **Phantom Blade Zero (`PPSA34579`) is confirmed working** on firmware 14.42.
-- **Hollow Knight: Silksong (`PPSA12544`)** currently gets past startup but
-  shows a pink screen and crashes after ~46 s in streaming mode; this is a
-  known remaining title-specific issue. (`PLAN.txt` has the debugging notes.)
+- Per-game status is tracked in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
+  **Phantom Blade Zero (`PPSA34579`) works.** **Hollow Knight: Silksong
+  (`PPSA12544`)** crashes with a SIGSEGV in the game's own code (reader reports
+  zero failed reads, and it crashes identically on the un-backported package),
+  so it is a title-specific game/runtime issue, not a streaming one. Streaming
+  does not change how a game runs once it has started.
 - Streaming load times are fundamentally limited by your network. On 1 GbE the
   practical maximum is about 100–110 MB/s, so a 1 GB load takes ~10 s versus
   ~1 s from the PS5 SSD. Expect longer load screens and occasional brief
@@ -185,6 +220,7 @@ can stream it without converting the package.
 │   └── vendor/ps5pkgtool/    Vendored P5KG package decoder (GPL-3.0-or-later)
 ├── blackwire/                Patched BlackwireSMB v0.3.0-beta.3 source
 ├── artifacts/                Prebuilt binaries for Linux x86_64 / FW 14.42
+├── docs/COMPATIBILITY.md     Per-game working/broken status
 ├── smb.conf.example          Example tuned Samba share config
 ├── PLAN.txt                  Full project history, findings and to-do notes
 └── LICENSE                   GPL-3.0-or-later (see component notices too)
