@@ -5,6 +5,7 @@
   pkgstream play <TITLE_ID>                          launch through Blackwire
   pkgstream status                                   games, mounts, Blackwire state
   pkgstream mount-all                                mount every added game (boot)
+  pkgstream doctor                                   check the whole chain, say what is wrong
 
 Settings come from the environment (defaults in brackets):
   PKGSTREAM_PS5      PS5 address                    [192.168.1.143]
@@ -413,8 +414,203 @@ def cmd_mount_all(_args):
             print(e, file=sys.stderr)
 
 
+# ---------- doctor ----------
+
+def _tcp(host, port, timeout=2.0):
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _get(url, timeout=4):
+    """GET returning (ok, json-or-text-or-error). Never raises, never exits."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            raw = r.read()
+            try:
+                return True, json.loads(raw or b"{}")
+            except ValueError:
+                return True, raw.decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001 - a diagnostic must survive any failure
+        return False, getattr(e, "reason", e)
+
+
+def _shell(cmd, timeout=15):
+    """Run a console shell command through the engine. (ok, stdout). Never exits."""
+    body = json.dumps({"addr": PS5, "cmd": cmd}).encode()
+    req = urllib.request.Request(f"{ENGINE}/api/ps5/shell/run", body,
+                                 {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return True, json.loads(r.read() or b"{}").get("stdout", "")
+    except Exception as e:  # noqa: BLE001
+        return False, getattr(e, "reason", e)
+
+
+class Report:
+    SYM = {"ok": "  OK ", "fail": "FAIL ", "warn": "WARN ", "skip": "SKIP "}
+
+    def __init__(self):
+        self.rows = []
+
+    def add(self, status, label, detail="", fix=""):
+        self.rows.append((status, label, detail, fix))
+
+    def show(self):
+        for status, label, detail, fix in self.rows:
+            line = f"[{self.SYM[status]}] {label}"
+            if detail:
+                line += f": {detail}"
+            print(line)
+            if fix and status in ("fail", "warn"):
+                print(f"           -> {fix}")
+        bad = sum(s == "fail" for s, *_ in self.rows)
+        warn = sum(s == "warn" for s, *_ in self.rows)
+        print()
+        if bad:
+            print(f"pkgstream: {bad} problem(s), {warn} warning(s). Fix the FAILs above, top-down.")
+        elif warn:
+            print(f"pkgstream: ready, with {warn} warning(s).")
+        else:
+            print("pkgstream: everything checks out.")
+        return 1 if bad else 0
+
+
+def cmd_doctor(_args):
+    """Check every link in the chain and say what is wrong and how to fix it."""
+    r = Report()
+
+    # --- PC side ---
+    if PKGMOUNT.exists() and os.access(PKGMOUNT, os.X_OK):
+        r.add("ok", "pkgmount binary", str(PKGMOUNT))
+    else:
+        r.add("fail", "pkgmount binary", f"missing at {PKGMOUNT}",
+              "build it: (cd pkgmount && cargo build --release) then copy to artifacts/pkgmount")
+    if ELF.exists():
+        r.add("ok", "Blackwire payload", f"{ELF.name} ({ELF.stat().st_size} bytes)")
+    else:
+        r.add("fail", "Blackwire payload", f"missing at {ELF}", "restore artifacts/Blackwire-14.42.elf")
+
+    try:
+        fuse_conf = Path("/etc/fuse.conf").read_text()
+        if any(l.strip() == "user_allow_other" for l in fuse_conf.splitlines() if not l.strip().startswith("#")):
+            r.add("ok", "FUSE allow_other", "/etc/fuse.conf")
+        else:
+            r.add("fail", "FUSE allow_other", "not enabled in /etc/fuse.conf",
+                  "add a line 'user_allow_other' to /etc/fuse.conf (needed so Samba can read the mounts)")
+    except OSError:
+        r.add("warn", "FUSE allow_other", "cannot read /etc/fuse.conf",
+              "ensure fuse3 is installed and /etc/fuse.conf has 'user_allow_other'")
+
+    if GAMES.is_dir():
+        r.add("ok", "games folder", str(GAMES))
+    else:
+        r.add("fail", "games folder", f"{GAMES} is not a directory",
+              "create it or set PKGSTREAM_GAMES to the folder you share over SMB")
+
+    smbd = subprocess.run(["pgrep", "-x", "smbd"], capture_output=True)
+    if smbd.returncode == 0:
+        r.add("ok", "Samba (smbd)", "running")
+    else:
+        r.add("fail", "Samba (smbd)", "smbd is not running",
+              "start it: sudo systemctl start smb  (or smbd), and share the games folder")
+    tp = subprocess.run(["testparm", "-s"], capture_output=True, text=True)
+    if tp.returncode == 0 and str(GAMES) in tp.stdout:
+        r.add("ok", "SMB share", f"a share points at {GAMES}")
+    elif tp.returncode == 0:
+        r.add("fail", "SMB share", f"no share exports {GAMES}",
+              f"add a [PS5GAMES] share with path = {GAMES} to /etc/samba/smb.conf (read only, guest ok)")
+    else:
+        r.add("warn", "SMB share", "testparm not available; cannot verify smb.conf")
+
+    # --- engine (ps5upload) ---
+    engine_ok, _ = _get(f"{ENGINE}/health")
+    if not engine_ok:
+        engine_ok = _tcp(ENGINE.split("//")[1].split(":")[0], ENGINE.rsplit(":", 1)[1])
+    r.add("ok" if engine_ok else "warn", "ps5upload engine", ENGINE if engine_ok else "not answering",
+          "" if engine_ok else "start the PS5Upload app/engine on this PC (needed for console shell checks)")
+
+    # --- console reachability ---
+    reachable = _tcp(PS5, 9021) or _tcp(PS5, 8084) or _tcp(PS5, 10101)
+    if not reachable:
+        r.add("fail", "PS5 reachable", f"{PS5} is not answering on any payload port",
+              "wake the PS5 and (re)run the jailbreak; if it was on, it may have rebooted")
+        # Everything below needs the console; report and stop here.
+        for label in ("kstuff", "ShadowMount+ (10101)", "Blackwire (5918)"):
+            r.add("skip", label, "console unreachable")
+        return r.show()
+    r.add("ok", "PS5 reachable", PS5)
+
+    # --- kstuff ---
+    ok, out = _shell("ls -l /data/kstuff_p3.log")
+    if ok and "kstuff_p3.log" in out and "No such" not in out:
+        r.add("ok", "kstuff", "kernel patcher log present")
+    elif ok:
+        r.add("warn", "kstuff", "no kstuff log found",
+              "load the official kstuff-ng v1.06 (14xx) via the Payload Manager autoloader")
+    else:
+        r.add("warn", "kstuff", "cannot check (engine/shell unavailable)")
+
+    # --- ShadowMount+ ---
+    if _tcp(PS5, 10101):
+        sm_ok, sm = _get(f"http://{PS5}:10101/api/v1")  # any response means the port serves
+        r.add("ok", "ShadowMount+ (10101)", "API up (kstuff detected)")
+    else:
+        detail = "port 10101 closed"
+        okl, log = _get(f"http://{PS5}:10101/api/v1/debug-log")  # likely also closed
+        r.add("fail", "ShadowMount+ (10101)", detail,
+              "if kstuff is the unofficial 'fastrace' build, ShadowMount+ won't start - use official kstuff v1.06")
+
+    # --- nanodns ---
+    ok, out = _shell("ps")
+    if ok:
+        r.add("ok" if "nanodns" in out else "warn", "nanodns",
+              "running" if "nanodns" in out else "not in process list",
+              "" if "nanodns" in out else "load nanodns (it binds 127.0.0.1:53 on the console)")
+
+    # --- Blackwire ---
+    if _tcp(PS5, 5918):
+        ok, h = _get(f"{BW}/health")
+        media = h.get("mediaSetupStatus", "?") if isinstance(h, dict) else "?"
+        if media in ("verified", "ready"):
+            r.add("ok", "Blackwire (5918)", f"Media {media}")
+        else:
+            r.add("warn", "Blackwire (5918)", f"Media {media}",
+                  "Media not verified: run 'pkgstream status'; if 'not_idle', leave the PS5 on the dashboard and retry")
+    else:
+        r.add("fail", "Blackwire (5918)", "not answering",
+              "load it: pkgstream sends artifacts/Blackwire-14.42.elf to port 9021 on first add/play")
+
+    # --- added games ---
+    state = load_state()
+    lib = {}
+    if _tcp(PS5, 5918):
+        ok, l = _get(f"{BW}/api/dashboard/library")
+        if ok and isinstance(l, dict):
+            lib = {g.get("titleId"): g for g in l.get("items", [])}
+    for tid, entry in sorted(state.items()):
+        mnt = mounted_pkg(GAMES / tid) is not None
+        g = lib.get(tid, {})
+        if not mnt:
+            r.add("fail", f"game {tid}", "not mounted", f"run: pkgstream play {tid}  (or mount-all)")
+        elif not lib:
+            r.add("warn", f"game {tid}", "mounted; Blackwire library not readable")
+        elif not g:
+            r.add("warn", f"game {tid}", "mounted but not in Blackwire's library",
+                  f"check the SMB share exposes {GAMES / tid}")
+        elif not g.get("startupReady"):
+            r.add("warn", f"game {tid}", "mounted, needs prepare", f"run: pkgstream play {tid}")
+        else:
+            r.add("ok", f"game {tid}", "mounted and ready")
+
+    return r.show()
+
+
 def main():
-    cmds = {"add": cmd_add, "play": cmd_play, "status": cmd_status, "mount-all": cmd_mount_all}
+    cmds = {"add": cmd_add, "play": cmd_play, "status": cmd_status,
+            "mount-all": cmd_mount_all, "doctor": cmd_doctor}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__)
         sys.exit(2)
