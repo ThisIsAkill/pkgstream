@@ -349,6 +349,21 @@ B. Once gameplay works (already running; harden next):
    - Re-test after reboot (Blackwire must be reloaded; pkgmount must be started
      on PC; Samba/UFW/fuse config must persist).
 
+Performance (measured 2026-12-29)
+---------------------------------
+- pkgmount decodes (NAPS/Kraken) at ~765 MB/s sequential on this PC, ~6x a
+  1 Gbit LAN (~125 MB/s). So the network, not decode, is the streaming
+  throughput ceiling. A faster link (2.5/10 GbE) or SMB multichannel is the
+  only lever for peak throughput; decode speed is not worth optimising.
+- Latency, not throughput, is what causes stutter: re-opened files, re-read
+  headers, metadata round-trips. pkgmount now returns FOPEN_KEEP_CACHE and a
+  1-day attribute TTL (the mount is immutable), so the kernel caches pages and
+  metadata. Re-reads of touched data went 765 MB/s -> 10-12 GB/s, a repeated
+  random 4 KiB read 256 us -> ~1 us. First-touch reads are unchanged.
+- The prebuilt binary the workflow runs is artifacts/pkgmount; rebuild it
+  (cp pkgmount/target/release/pkgmount artifacts/pkgmount) after source changes.
+  A running mount keeps its old code until it is unmounted and remounted.
+
 Key commands / paths
 --------------------
 - PS5 engine API (user app):
