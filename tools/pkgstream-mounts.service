@@ -1,0 +1,12 @@
+[Unit]
+Description=Mount PS5 game packages for pkgstream
+RequiresMountsFor=/mnt/sdb1
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+KillMode=process
+ExecStart=%h/Documents/Coding/pkgstream/tools/pkgstream mount-all
+
+[Install]
+WantedBy=default.target

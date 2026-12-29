@@ -17,6 +17,25 @@ Confirmed working on PS5 firmware **14.42** with **Phantom Blade Zero**
 
 ---
 
+## Quick start: one command per game
+
+    tools/pkgstream add  path/to/game.pkg [--update path/to/update.pkg]
+    tools/pkgstream play PPSA12345
+    tools/pkgstream status
+
+`add` applies the update (if given), mounts the package under the shared folder,
+and prepares it in Blackwire. It recovers by itself when a game's package changed
+or a crashed run left files behind (old PS5 files are moved to
+/data/pkgstream-backup, never deleted). `play` re-checks and launches.
+
+To mount every added game at login/boot:
+
+    cp tools/pkgstream-mounts.service ~/.config/systemd/user/
+    systemctl --user enable --now pkgstream-mounts.service
+
+Settings: PKGSTREAM_PS5 (PS5 address), PKGSTREAM_GAMES (shared folder),
+PKGSTREAM_ENGINE (ps5upload engine, used for PS5 shell commands).
+
 ## Quick start
 
 ### 1. PC prerequisites

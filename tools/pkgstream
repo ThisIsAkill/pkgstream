@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""pkgstream: one command per game for streaming PS5 .pkg files with Blackwire.
+
+  pkgstream add <game.pkg> [--update <update.pkg>]   apply update, mount, prepare
+  pkgstream play <TITLE_ID>                          launch through Blackwire
+  pkgstream status                                   games, mounts, Blackwire state
+  pkgstream mount-all                                mount every added game (boot)
+
+Settings come from the environment (defaults in brackets):
+  PKGSTREAM_PS5      PS5 address                    [192.168.1.143]
+  PKGSTREAM_GAMES    folder shared over SMB         [/mnt/sdb1/PS5GAMES]
+  PKGSTREAM_ENGINE   ps5upload engine (PS5 shell)   [http://127.0.0.1:46863]
+"""
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+PS5 = os.environ.get("PKGSTREAM_PS5", "192.168.1.143")
+GAMES = Path(os.environ.get("PKGSTREAM_GAMES", "/mnt/sdb1/PS5GAMES"))
+ENGINE = os.environ.get("PKGSTREAM_ENGINE", "http://127.0.0.1:46863")
+BW = f"http://{PS5}:5918"
+SMP = f"http://{PS5}:10101/api/v1"
+ELF = REPO / "artifacts" / "Blackwire-14.42.elf"
+PKGMOUNT = REPO / "artifacts" / "pkgmount"
+STATE_DIR = Path.home() / ".config" / "pkgstream"
+STATE = STATE_DIR / "games.json"
+RUN_DIR = Path.home() / ".cache" / "pkgstream"
+
+
+def say(msg):
+    print(f"pkgstream: {msg}", flush=True)
+
+
+def die(msg):
+    sys.exit(f"pkgstream: {msg}")
+
+
+# ---------- state ----------
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def save_state(state):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    tmp.replace(STATE)
+
+
+def signature(pkg):
+    st = Path(pkg).stat()
+    return f"{Path(pkg).resolve()}:{st.st_size}:{int(st.st_mtime)}"
+
+
+# ---------- package ----------
+
+def title_id(pkg):
+    with open(pkg, "rb") as f:
+        head = f.read(0x100)
+        if head[:4] == b"\x7fLIH":
+            fih_at = struct.unpack_from("<Q", head, 0x20)[0]
+            cnt_at = struct.unpack_from("<Q", head, 0x30)[0]
+        elif head[:4] == b"\x7fFIH":
+            fih_at, cnt_at = 0, struct.unpack_from("<Q", head, 88)[0]
+        else:
+            die(f"{pkg} is not a PS5 package")
+        f.seek(cnt_at + 64)
+        content_id = f.read(36).decode("ascii", "replace")
+    tid = content_id[7:16]
+    if len(tid) != 9 or not tid.isalnum():
+        die(f"cannot read the title ID of {pkg} (content ID {content_id!r})")
+    return tid
+
+
+def merged_path(base, update):
+    u = Path(update)
+    return GAMES / f"{u.stem}.merged.pkg"
+
+
+def apply_update(base, update):
+    out = merged_path(base, update)
+    if out.exists() and out.stat().st_mtime >= max(Path(base).stat().st_mtime, Path(update).stat().st_mtime):
+        say(f"update already applied: {out.name}")
+        return out
+    if out.exists():
+        out.unlink()
+    say(f"applying update {Path(update).name} ...")
+    subprocess.run([sys.executable, str(REPO / "tools" / "pkgmerge.py"), str(base), str(update), str(out)], check=True)
+    return out
+
+
+# ---------- mounts ----------
+
+def mount_pid(tid):
+    try:
+        pid = int((RUN_DIR / f"{tid}.pid").read_text())
+        os.kill(pid, 0)
+        return pid
+    except (FileNotFoundError, ValueError, ProcessLookupError, PermissionError):
+        return None
+
+
+def mounted_pkg(mnt):
+    """The package a running pkgmount serves at mnt, or None."""
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            args = (proc / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if args and args[0].endswith(b"pkgmount") and len(args) >= 3 and args[-2] == str(mnt).encode():
+            return args[-3].decode()
+    return None
+
+
+def unmount(mnt):
+    for tool in ("fusermount3", "fusermount"):
+        if subprocess.run([tool, "-uz", str(mnt)], capture_output=True).returncode == 0:
+            return
+
+
+def mount(tid, pkg, hide=()):
+    mnt = GAMES / tid
+    current = mounted_pkg(mnt)
+    if current and Path(current).resolve() == Path(pkg).resolve():
+        return False
+    if current:
+        say(f"{tid}: switching mount from {Path(current).name}")
+        subprocess.run(["pkill", "-f", f"pkgmount.*{mnt}$"], capture_output=True)
+        time.sleep(1)
+    unmount(mnt)
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    args = [str(PKGMOUNT), "--allow-other"]
+    for h in hide:
+        args += ["--hide", h]
+    args += [str(pkg), str(mnt)]
+    log = open(RUN_DIR / f"{tid}.log", "ab")
+    p = subprocess.Popen(args, stdout=log, stderr=log, start_new_session=True)
+    (RUN_DIR / f"{tid}.pid").write_text(str(p.pid))
+    for _ in range(50):
+        time.sleep(0.2)
+        if p.poll() is not None:
+            die(f"{tid}: pkgmount exited; see {RUN_DIR / f'{tid}.log'}")
+        if (mnt / "eboot.bin").exists():
+            say(f"{tid}: mounted {Path(pkg).name}")
+            return True
+    die(f"{tid}: mount did not come up; see {RUN_DIR / f'{tid}.log'}")
+
+
+# ---------- PS5 / Blackwire ----------
+
+def http(url, body=None, headers=None, timeout=20):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data, {"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {}
+
+
+def bw_get(path):
+    return http(BW + path)[1]
+
+
+def bw_post(path, body):
+    token = bw_get("/api/state")["setup"]["token"]
+    return http(BW + path, body, {"X-Blackwire-Token": token}, timeout=40)
+
+
+def shell(cmd):
+    _, r = http(f"{ENGINE}/api/ps5/shell/run", {"addr": PS5, "cmd": cmd}, timeout=60)
+    return r.get("stdout", "")
+
+
+def bw_alive():
+    try:
+        http(BW + "/health", timeout=4)
+        return True
+    except OSError:
+        return False
+
+
+def wait_media(limit=150):
+    end = time.time() + limit
+    while time.time() < end:
+        try:
+            status = http(BW + "/health", timeout=4)[1].get("mediaSetupStatus", "")
+        except OSError:
+            status = ""
+        if status and "waiting" not in status and "running" not in status:
+            return status
+        time.sleep(2)
+    return "timeout"
+
+
+def restart_blackwire():
+    for line in shell("pid blackwire").splitlines():
+        if "blackwire" in line:
+            shell(f"kill {line.split()[0]}")
+    time.sleep(3)
+    with socket.create_connection((PS5, 9021), timeout=10) as s:
+        s.sendall(ELF.read_bytes())
+    say(f"Blackwire restarted; Media setup: {wait_media()}")
+
+
+def ensure_blackwire():
+    if not bw_alive():
+        say("Blackwire is not answering; loading it")
+        restart_blackwire()
+
+
+def wait_operation(limit=900, show=True):
+    end, last, op = time.time() + limit, "", {}
+    while time.time() < end:
+        time.sleep(2)
+        op = bw_get("/api/dashboard/library")["operation"]
+        msg = op.get("message", "")
+        if show and msg[:40] != last:
+            say(f"  {msg[:150]}")
+            last = msg[:40]
+        if not op.get("active"):
+            return op
+    die("Blackwire operation timed out")
+
+
+def refresh():
+    bw_post("/api/refresh", {})
+    time.sleep(2)
+    wait_operation(show=False)
+
+
+def item(tid):
+    lib = bw_get("/api/dashboard/library")
+    it = next((i for i in lib["items"] if i.get("titleId") == tid), None)
+    return lib, it
+
+
+def action(tid, name):
+    lib, it = item(tid)
+    if not it:
+        die(f"{tid} is not in Blackwire's library (is {GAMES / tid} shared?)")
+    code, r = bw_post("/api/dashboard/action", {"id": it["id"], "kind": it["kind"], "action": name,
+                                                "catalogGeneration": lib["catalogGeneration"]})
+    if code != 202:
+        return None, r.get("error") or r.get("message") or str(r)
+    return wait_operation(), None
+
+
+def reset(tid):
+    """Drop a stale preparation: unregister, move prepared folders aside, restart Blackwire."""
+    say(f"{tid}: clearing the old preparation")
+    http(f"{SMP}/games/uninstall", {"title_id": tid})
+    backup = f"/data/pkgstream-backup/{tid}-{time.strftime('%Y%m%d-%H%M%S')}"
+    shell(f"mkdir /data/pkgstream-backup")
+    shell(f"mkdir {backup}")
+    for sub in ("games", "native-prepared", "registration-owners"):
+        names = [l.split()[-1] for l in shell(f"ls /data/blackwire/{sub}").splitlines()
+                 if l.strip() and l.split()[-1].startswith(tid)]
+        if names:
+            shell(f"mkdir {backup}/{sub}")
+        for n in names:
+            shell(f"mv /data/blackwire/{sub}/{n} {backup}/{sub}/{n}")
+    say(f"{tid}: old files kept in {backup} on the PS5")
+    restart_blackwire()
+    refresh()
+
+
+def clear_reader_leftovers(tid):
+    """A crashed run can leave reader session files that block the next check."""
+    moved = 0
+    for l in shell("ls /data/blackwire/games").splitlines():
+        name = l.split()[-1] if l.strip() else ""
+        if not name.startswith(tid + "_"):
+            continue
+        lib = f"/data/blackwire/games/{name}/fakelib2"
+        for f in ("blackwire-reader.share", "blackwire-reader.selection"):
+            if f in shell(f"ls {lib}"):
+                shell(f"mkdir /data/pkgstream-backup")
+                shell(f"mv {lib}/{f} /data/pkgstream-backup/{tid}-{f}-{int(time.time())}")
+                moved += 1
+    return moved
+
+
+def prepare(tid, sig, state):
+    refresh()
+    _, it = item(tid)
+    if not it:
+        die(f"{tid} is not in Blackwire's library after a refresh")
+    known = state.get(tid, {}).get("prepared_sig")
+    if it.get("startupReady") and known == sig:
+        say(f"{tid}: already prepared")
+        return
+    if (it.get("startupReady") or it.get("canUninstall")) and known != sig:
+        reset(tid)
+    for attempt in range(3):
+        say(f"{tid}: preparing (send)")
+        op, err = action(tid, "send")
+        msg = (op or {}).get("message", "") + (err or "")
+        _, it = item(tid)
+        if it and it.get("startupReady"):
+            state.setdefault(tid, {})["prepared_sig"] = sig
+            save_state(state)
+            say(f"{tid}: ready to play")
+            return
+        if "reader_directory_names_differ" in msg and clear_reader_leftovers(tid):
+            continue
+        if "generation" in msg or "differ" in msg or "changed" in msg:
+            reset(tid)
+            continue
+        die(f"{tid}: preparation refused: {msg}")
+    die(f"{tid}: preparation did not finish")
+
+
+# ---------- commands ----------
+
+def cmd_add(args):
+    if not args:
+        die("usage: pkgstream add <game.pkg> [--update <update.pkg>] [--hide <path>]...")
+    base, update, hide = Path(args[0]).resolve(), None, []
+    rest = args[1:]
+    while rest:
+        flag = rest.pop(0)
+        if flag == "--update" and rest:
+            update = Path(rest.pop(0)).resolve()
+        elif flag == "--hide" and rest:
+            hide.append(rest.pop(0))
+        else:
+            die(f"unknown option {flag}")
+    tid = title_id(base)
+    if update and title_id(update) != tid:
+        die(f"the update is for {title_id(update)}, not {tid}")
+    pkg = apply_update(base, update) if update else base
+    state = load_state()
+    state.setdefault(tid, {}).update({"pkg": str(pkg), "hide": hide})
+    save_state(state)
+    mount(tid, pkg, hide)
+    ensure_blackwire()
+    prepare(tid, signature(pkg) + ":" + ",".join(hide), state)
+
+
+def cmd_play(args):
+    if len(args) != 1:
+        die("usage: pkgstream play <TITLE_ID>")
+    tid = args[0].upper()
+    state = load_state()
+    if tid not in state:
+        die(f"{tid} was never added; run: pkgstream add <game.pkg>")
+    entry = state[tid]
+    mount(tid, entry["pkg"], entry.get("hide", []))
+    ensure_blackwire()
+    prepare(tid, signature(entry["pkg"]) + ":" + ",".join(entry.get("hide", [])), state)
+    lib, it = item(tid)
+    code, r = bw_post("/api/dashboard/action", {"id": it["id"], "kind": it["kind"], "action": "play",
+                                                "catalogGeneration": lib["catalogGeneration"]})
+    if code != 202:
+        die(f"{tid}: play refused: {r.get('error') or r}")
+    say(f"{tid}: launching")
+    start, last = time.time(), ""
+    while time.time() - start < 90:
+        time.sleep(3)
+        op = bw_get("/api/dashboard/library")["operation"]
+        if op.get("message", "")[:40] != last:
+            last = op.get("message", "")[:40]
+            say(f"  {op.get('message', '')[:150]}")
+        if not op.get("active"):
+            say(f"{tid}: game exited after {int(time.time() - start)} s")
+            return
+    say(f"{tid}: running")
+
+
+def cmd_status(_args):
+    state = load_state()
+    alive = bw_alive()
+    games = {}
+    if alive:
+        games = {g["titleId"]: g for g in bw_get("/api/dashboard/library").get("items", [])}
+        say(f"Blackwire: running, Media {http(BW + '/health', timeout=4)[1].get('mediaSetupStatus')}")
+    else:
+        say("Blackwire: not answering")
+    for tid, entry in sorted(state.items()):
+        mnt = mounted_pkg(GAMES / tid)
+        g = games.get(tid, {})
+        ready = "ready" if g.get("startupReady") else ("needs prepare" if g else "not in library")
+        print(f"  {tid}  mount: {'yes' if mnt else 'NO'}  {ready}  ({Path(entry['pkg']).name})")
+
+
+def cmd_mount_all(_args):
+    for tid, entry in sorted(load_state().items()):
+        try:
+            mount(tid, entry["pkg"], entry.get("hide", []))
+        except SystemExit as e:
+            print(e, file=sys.stderr)
+
+
+def main():
+    cmds = {"add": cmd_add, "play": cmd_play, "status": cmd_status, "mount-all": cmd_mount_all}
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        print(__doc__)
+        sys.exit(2)
+    cmds[sys.argv[1]](sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()
