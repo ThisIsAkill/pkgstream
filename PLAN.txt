@@ -15,6 +15,22 @@ User flow target:
 
 
 
+UPDATE 2026-12-28 20:00 — Media shortcut fixed (bw14-13), Silksong without fakelib
+- Blackwire Media setup kept refusing ("idle_assets_inventory_or_other_title_coverage_
+  unconfirmed"). Cause: /user/app/NPXS40172, an empty leftover folder (0-byte app.pkg,
+  no sce_sys, not in app.db). The coverage check required every /user/app folder to be
+  a registered app. Fix in library/media_public_trial.c: skip folders with no sce_sys,
+  and report the exact folder and reason when it refuses. Automatic setup on load then
+  reached phase=verified, registered=true (own_row_observed).
+- Blackwire bw14-13 = that fix plus icon0.png with its metadata chunk removed (pixels
+  unchanged). Reader unchanged: 4f3065ee... (no prepared game needs upgrading).
+- Silksong prepared again with pkgmount --hide fakelib: 42 startup files, 200 MiB,
+  fakelib2 holds only libSceAmpr.sprx. Launch: game started, read ~566 MB through the
+  reader with 0 failed reads, then exited after ~45 s. Next: watch a run on screen.
+- Old Silksong prepared copy moved (not deleted) to /data/pkgstream-backup/PPSA12544/.
+- PS5 DNS set to manual 127.0.0.1 / 0.0.0.0 so nanodns blocks PSN.
+- Clean clones need four libsmb2 files the top .gitignore hides; they are now tracked.
+
 UPDATE 2026-12-28 19:15 — Silksong lead, pkgmount --hide, Chiaki
 ----------------------------------------------------------------
 - UNPROVEN LEAD for the Silksong pink screen: its package bundles its own

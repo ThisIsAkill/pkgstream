@@ -18,6 +18,9 @@
 #define MP_PARAM_LIMIT 65536u
 struct mp_entry {char title[10];struct stat app,sys,param;uint8_t param_sha[32];};
 struct mp_inventory {struct stat root;size_t count;struct mp_entry entries[BW_MEDIA_PUBLIC_APP_LIMIT];};
+/* pkgstream: names the exact refusal in the status reason. */
+static char mp_diag[96];
+static void mp_note(const char *what,const char *title){snprintf(mp_diag,sizeof mp_diag,"%s:%s",what,title?title:"-");}
 static int mp_title(const char *s){
     if(!s||strlen(s)!=9)return 0;
     for(unsigned i=0;i<9;i++)if(!((s[i]>='A'&&s[i]<='Z')||(s[i]>='0'&&s[i]<='9')))return 0;
@@ -62,16 +65,27 @@ static int mp_inventory(const struct bw_media_public_request *q,struct mp_invent
     for(;;){
         errno=0;struct dirent *item=readdir(dir);if(!item){if(errno)goto done;break;}
         if(!strcmp(item->d_name,".")||!strcmp(item->d_name,".."))continue;
-        if(q->current(q->opaque)||out->count==BW_MEDIA_PUBLIC_APP_LIMIT||!mp_title(item->d_name))goto done;
+        if(q->current(q->opaque)||out->count==BW_MEDIA_PUBLIC_APP_LIMIT||!mp_title(item->d_name)){mp_note("app_name_or_busy",item->d_name);goto done;}
         struct mp_entry *entry=&out->entries[out->count];strcpy(entry->title,item->d_name);
         int app=-1,sys=-1,bad=1;
         app=openat(root,item->d_name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
         if(app>=0&&!fstat(app,&entry->app)&&S_ISDIR(entry->app.st_mode)&&!mp_child(root,item->d_name,app,&entry->app)){
+            /* pkgstream: a folder with no sce_sys is a completed install (app.pkg) or
+             * an inert leftover, never something a batch scan stages; skip it. */
+            struct stat staged;char staged_path[PATH_MAX];
+            int staged_n=snprintf(staged_path,sizeof staged_path,"%s/%s/sce_sys",q->apps,item->d_name);
+            if(staged_n>0&&(size_t)staged_n<sizeof staged_path&&lstat(staged_path,&staged)&&errno==ENOENT){
+                if(close(app))goto done;continue;}
             sys=openat(app,"sce_sys",O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
             if(sys>=0&&!fstat(sys,&entry->sys)&&S_ISDIR(entry->sys.st_mode)&&!mp_child(app,"sce_sys",sys,&entry->sys)&&
                !mp_parameter(sys,entry)&&!mp_child(app,"sce_sys",sys,&entry->sys)&&!mp_child(root,item->d_name,app,&entry->app)&&
                !q->title_idle(q->opaque,entry->title))bad=0;
         }
+        if(bad){const char *why="app_dir";
+            if(sys>=0){why="sce_sys";struct mp_entry probe=*entry;
+                if(!mp_parameter(sys,&probe))why=q->title_idle(q->opaque,entry->title)?"title_busy":"identity_changed";else why="param_json";}
+            else if(app>=0)why="no_sce_sys_open";
+            mp_note(why,item->d_name);}
         if(sys>=0&&close(sys))bad=1;if(app>=0&&close(app))bad=1;if(bad)goto done;out->count++;
     }
     struct stat held;
@@ -100,11 +114,13 @@ static int mp_titles_equal(const struct bw_registration_titles *a,const struct b
     }
 }
 static int mp_snapshot(const struct bw_media_public_request *q,struct mp_inventory *inventory,struct bw_registration_titles *titles){
-    if(mp_inventory(q,inventory)||bw_registration_db_titles(q->database,titles)||q->current(q->opaque))return -1;
+    if(mp_inventory(q,inventory))return -1;
+    if(bw_registration_db_titles(q->database,titles)){mp_note("app_db_read",NULL);return -1;}
+    if(q->current(q->opaque)){mp_note("not_idle",NULL);return -1;}
     int own=0;
     for(size_t i=0;i<inventory->count;i++){
         const char *title=inventory->entries[i].title;if(!strcmp(title,BW_MEDIA_PUBLIC_TITLE)){own++;continue;}
-        if(!mp_contains(titles,title))return -1;
+        if(!mp_contains(titles,title)){mp_note("not_in_app_db",title);return -1;}
     }
     return own==1?0:-1;
 }
@@ -138,8 +154,11 @@ int bw_media_public_run(const struct bw_media_public_request *q,struct bw_media_
     struct bw_media_public_sdk sdk={0};int initialized=0,result=-1;
     r->phase=BW_MEDIA_PUBLIC_CHECKING;r->registered=0;
     if(!first||!last||!titles||!checked){mp_refuse(r,"observation_allocation_failed");goto done;}
-    if(q->current(q->opaque)||q->assets(q->opaque,r->attempted?0:1)||mp_snapshot(q,first,titles)){
-        mp_refuse(r,"idle_assets_inventory_or_other_title_coverage_unconfirmed");goto done;}
+    mp_note("unknown",NULL);
+    if(q->current(q->opaque))mp_note("not_idle",NULL);
+    else if(q->assets(q->opaque,r->attempted?0:1))mp_note("media_assets",NULL);
+    else if(!mp_snapshot(q,first,titles))mp_diag[0]=0;
+    if(mp_diag[0]){mp_refuse(r,mp_diag);goto done;}
     if(mp_contains(titles,BW_MEDIA_PUBLIC_TITLE)){
         /* Existing own row needs no SDK load, initialization or install call. */
         result=mp_observe(q,r,first,titles);goto done;

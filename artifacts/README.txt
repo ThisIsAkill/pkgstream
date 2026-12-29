@@ -11,4 +11,4 @@ Blackwire-14.42.elf
   Load with elfldr/Payload Manager; web UI on port 5918.
   SHA-256: see sha256sum below.
 2c848376dda9124c1980fa48a547fc7b22b72b403f4d6d1238b9504db31b2d77  artifacts/pkgmount
-cd658e86d16ed98528f6655e5db5083c3b39f70a669630487a54dee05a0d67d6  artifacts/Blackwire-14.42.elf
+1dbfa84dda7905673e55eac63ac8b79f13c1e238a91f553d3af94e17e3b7b660  artifacts/Blackwire-14.42.elf
