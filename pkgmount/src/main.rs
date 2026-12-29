@@ -1,9 +1,10 @@
 //! pkgmount — expose a PS5 .pkg as a read-only virtual game folder for SMB streaming.
 //!
-//! The package inner PFS is decoded lazily (NAPS/Kraken) on read, with a small block cache.
+//! The package inner PFS is decoded lazily (NAPS/Kraken) on read, with an LRU
+//! decoded-block cache (size set by PKGMOUNT_CACHE_BLOCKS).
 //! No full extraction is written to disk.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,13 @@ use ps5pkgtool::inner::{Decoded, decode_block_into};
 // the kernel (and Samba above it) cache metadata instead of re-stat'ing on every
 // open, which cuts a round-trip per file the game touches.
 const TTL: Duration = Duration::from_secs(86_400);
-const BLOCK_CACHE: usize = 64;
+// How many decoded NAPS blocks to keep in RAM (blocks are ~64 KiB uncompressed,
+// so 256 ≈ 16 MiB per mounted game). The kernel page cache already serves warm
+// re-reads of the same offset (FOPEN_KEEP_CACHE), so this cache mainly cuts the
+// cost of *re-decoding* a block on the cold and random-seek paths (gameplay
+// seeks, sub-block reads, kernel cache evicted under memory pressure). Override
+// with PKGMOUNT_CACHE_BLOCKS.
+const DEFAULT_CACHE_BLOCKS: usize = 256;
 const BLKSIZE: u32 = 128 * 1024;
 
 enum FileBytes {
@@ -47,7 +54,12 @@ struct PkgFs {
     /// File length by file index, parallel to `files`. Lets `read_file` get a
     /// file's size without scanning every node on each read.
     file_sizes: Vec<u64>,
-    cache: Vec<(usize, Arc<Vec<u8>>)>,
+    /// Decoded-block LRU keyed by block index: value is (last-access tick, data).
+    /// Lookups are O(1); eviction scans for the oldest tick, which only happens
+    /// on a cold miss once the cache is full (rare next to a Kraken decode).
+    cache: HashMap<usize, (u64, Arc<Vec<u8>>)>,
+    cache_cap: usize,
+    tick: u64,
     scratch: Vec<u8>,
     uid: u32,
     gid: u32,
@@ -94,7 +106,13 @@ impl PkgFs {
             ],
             files: Vec::new(),
             file_sizes: Vec::new(),
-            cache: Vec::new(),
+            cache: HashMap::new(),
+            cache_cap: std::env::var("PKGMOUNT_CACHE_BLOCKS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|&n| n > 0)
+                .unwrap_or(DEFAULT_CACHE_BLOCKS),
+            tick: 0,
             scratch: Vec::new(),
             uid: unsafe { libc::getuid() } as u32,
             gid: unsafe { libc::getgid() } as u32,
@@ -186,11 +204,10 @@ impl PkgFs {
     }
 
     fn get_block(&mut self, dec: &Decoded, idx: usize) -> Result<Arc<Vec<u8>>> {
-        if let Some(pos) = self.cache.iter().position(|(i, _)| *i == idx) {
-            let item = self.cache.remove(pos);
-            let data = item.1.clone();
-            self.cache.push(item);
-            return Ok(data);
+        self.tick += 1;
+        if let Some(entry) = self.cache.get_mut(&idx) {
+            entry.0 = self.tick;
+            return Ok(entry.1.clone());
         }
         let blocks = dec.blocks();
         let b = blocks.get(idx).with_context(|| format!("invalid NAPS block {idx}"))?;
@@ -198,10 +215,12 @@ impl PkgFs {
         decode_block_into(blocks, idx, dec.outer.as_ref(), dec.inner_len, &mut data, &mut self.scratch)
             .with_context(|| format!("decoding NAPS block {idx}"))?;
         let data = Arc::new(data);
-        if self.cache.len() >= BLOCK_CACHE {
-            self.cache.remove(0);
+        if self.cache.len() >= self.cache_cap {
+            if let Some((&oldest, _)) = self.cache.iter().min_by_key(|(_, (t, _))| *t) {
+                self.cache.remove(&oldest);
+            }
         }
-        self.cache.push((idx, data.clone()));
+        self.cache.insert(idx, (self.tick, data.clone()));
         Ok(data)
     }
 

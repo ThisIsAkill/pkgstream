@@ -186,7 +186,7 @@ Part 1 — pkgmount (works)
 - Opens a `.pkg` (FinalizedDebug package), builds an in-memory tree of all
   2,190 files including CNT `sce_sys` entries (param.json, icons, etc.).
 - Exposes the tree as a read-only FUSE filesystem with on-demand decoding and a
-  64 x 128 KiB NAPS block cache. No full extraction is written.
+  256-block (default) LRU NAPS block cache. No full extraction is written.
 - Mount test verified `eboot.bin` and `Media/globalgamemanagers` SHA-256 match
   the package contents exactly.
 - Path normalization: `Media/Modules/Il2cppUserAssemblies.prx` is exposed to
@@ -360,6 +360,26 @@ Performance (measured 2026-12-29)
   1-day attribute TTL (the mount is immutable), so the kernel caches pages and
   metadata. Re-reads of touched data went 765 MB/s -> 10-12 GB/s, a repeated
   random 4 KiB read 256 us -> ~1 us. First-touch reads are unchanged.
+- Decoded-block cache (2026-12-29): the in-process LRU now defaults to 256
+  blocks (~16 MiB, was 64/~4 MiB) and does O(1) lookups (HashMap keyed by block
+  index, tick-based eviction) instead of an O(n) scan, so it can grow without
+  the scan eating the decode saving. Override with PKGMOUNT_CACHE_BLOCKS. This
+  helps only the cold/random path: KEEP_CACHE already serves warm re-reads of a
+  given offset from the kernel without calling pkgmount, so the decode cache
+  matters when the console seeks, issues sub-block reads, or the kernel cache was
+  evicted. Verified byte-identical output (237 MB eboot.bin, cap forced to 8) and
+  no hot-path regression (decode ~2.6 GB/s, cached ~13 GB/s). The actual
+  gameplay-seek benefit can only be measured from the console (userspace can't,
+  because KEEP_CACHE hides re-reads); confirm when the PS5 is back up.
+- Not worth doing: multi-threading the FUSE session (single decode thread at
+  >2 GB/s already dwarfs the LAN; would add Mutex contention for no gain under
+  1 GbE) and an internal sequential prefetch thread (decode already outruns the
+  network, so blocks are ready just-in-time). Revisit both only on 2.5/10 GbE.
+- Possible future lever (needs root, not done): raising the FUSE mount's BDI
+  read_ahead_kb (currently 256) to a few MiB would deepen the kernel's
+  sequential prefetch for level loads. Deferred because it needs a root sysfs
+  write / udev rule and the mount runs as the user; measure the console-side
+  gain first before adding setup friction.
 - The prebuilt binary the workflow runs is artifacts/pkgmount; rebuild it
   (cp pkgmount/target/release/pkgmount artifacts/pkgmount) after source changes.
   A running mount keeps its old code until it is unmounted and remounted.

@@ -220,7 +220,11 @@ can stream it without converting the package.
   practical maximum is about 100–110 MB/s, so a 1 GB load takes ~10 s versus
   ~1 s from the PS5 SSD. Expect longer load screens and occasional brief
   hitches during large scene/cutscene swaps. Wired Ethernet is strongly
-  recommended.
+  recommended; the PC side decodes at >2 GB/s, so the link is the ceiling.
+- `pkgmount` keeps an LRU of recently decoded blocks (default 256, ≈16 MiB per
+  game) so repeated and nearby reads skip re-decoding. If you have RAM to spare
+  and a game seeks a lot, raise it with `PKGMOUNT_CACHE_BLOCKS` (e.g. `1024`).
+  The kernel already caches warm re-reads, so this mainly smooths random access.
 
 ---
 
