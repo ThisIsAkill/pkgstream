@@ -694,6 +694,19 @@ def cmd_install(args):
         die(f"no such file: {pkg}")
     tid = title_id(pkg)
     say(f"installing {pkg.name} onto {PS5}  (title {tid}, {pkg_kind(pkg)})")
+    # Preflight: the console installs by fetching the package from this PC over
+    # the engine's HTTP port (not the SMB share). If it can't reach that port,
+    # the job would stall at console_fetch, so fail here with the fix instead.
+    code, reach = _engine_json("GET", f"/api/pkg/install/reach?addr={PS5}")
+    if code == 200 and reach.get("blocked"):
+        rr = reach.get("reach", {})
+        die(f"the PS5 cannot reach this PC's installer port "
+            f"(tried {rr.get('origin')}: {rr.get('cause')}).\n"
+            f"SMB streaming works because port 445 is open, but installing needs "
+            f"the ps5upload engine reachable from the console too:\n"
+            f"  - allow inbound TCP to the engine's port from your LAN (PC firewall), and\n"
+            f"  - bind the engine to the LAN, not just loopback (PS5UPLOAD_ALLOW_IP).\n"
+            f"Then re-run. (Streaming a game with `play` does not need this.)")
     code, r = _engine_json("POST", "/api/pkg/install",
                            {"ps5_addr": PS5, "title_id": tid, "source": {"host_file": str(pkg)}})
     if code == 0:
