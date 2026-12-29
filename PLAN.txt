@@ -15,6 +15,26 @@ User flow target:
 
 
 
+UPDATE 2026-12-28 21:15 — update packages (tools/pkgmerge.py); Silksong still pink
+- tools/pkgmerge.py applies a PS5 patch/update .pkg (LIH) to its base offline and
+  writes one finalized .pkg that pkgmount serves. Blocks are placed by the update's
+  SHA3 digest table (an update moves unchanged blocks; same-index placement is wrong),
+  and every block written is checked. Silksong: 35927 blocks, 2159 from the patch,
+  33768 from the base, 21 s. ps5pkgtool verify: every data block decodes; only the FIH
+  "game digest" header check fails (header bookkeeping, not read when streaming).
+- Silksong's .pkg is a backported build; its "original files (11.xx+)" update restores
+  the original eboot.bin, sce_module and Unity plugin modules and has no fakelib.
+  Mounted now: EP1805-PPSA12544_00-HKSILKSONGPS5000-v1.000.011.pkg at PPSA12544.
+- Silksong results, all on FW 14.42, watched in Chiaki:
+    backport pkg + bundled fakelib     -> pink screen, SIGSEGV in eboot.bin (addr 0x10)
+    backport pkg, --hide fakelib       -> same
+    + ShadowMountPlus fakelib "emulators" for PPSA12544 (still set) -> same
+    updated original pkg (no fakelib)  -> same, exits ~50 s, only 48 MB read
+  The reader reports 0 failed reads each time. Solid magenta is Unity's missing-shader
+  colour. Remaining suspect: the reader's AMPR emulation (Unity loads assets through
+  AMPR; Phantom Blade Zero is Unreal). Next: reader-side logging of AMPR calls.
+- Old Silksong preparations moved to /data/pkgstream-backup/PPSA12544{,-backport}/.
+
 UPDATE 2026-12-28 20:00 — Media shortcut fixed (bw14-13), Silksong without fakelib
 - Blackwire Media setup kept refusing ("idle_assets_inventory_or_other_title_coverage_
   unconfirmed"). Cause: /user/app/NPXS40172, an empty leftover folder (0-byte app.pkg,

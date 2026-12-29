@@ -222,3 +222,13 @@ Because the repository metadata was generated for an earlier development build,
   ampr_emu, P5KG, etc.) retain their own licenses.
 
 Unless otherwise noted, this repository is **GPL-3.0-or-later**.
+
+## Games with updates
+
+An update (patch) package holds only what changed. Apply it to the base game once,
+then mount the result like any other package:
+
+    python3 tools/pkgmerge.py base.pkg update.pkg merged.pkg
+
+Every block is checked against the update's digest table; a wrong base game or
+version stops with an error instead of writing a broken package.
