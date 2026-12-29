@@ -204,8 +204,9 @@ def wait_media(limit=150):
     end = time.time() + limit
     while time.time() < end:
         try:
-            status = http(BW + "/health", timeout=4)[1].get("mediaSetupStatus", "")
-        except OSError:
+            with urllib.request.urlopen(BW + "/health", timeout=4) as r:
+                status = json.loads(r.read()).get("mediaSetupStatus", "")
+        except (OSError, ValueError):
             status = ""
         if status and "waiting" not in status and "running" not in status:
             return status
