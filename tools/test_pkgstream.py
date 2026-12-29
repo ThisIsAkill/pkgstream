@@ -45,6 +45,21 @@ class TitleId(unittest.TestCase):
             pks.title_id(f.name)
 
 
+class UpdateVersion(unittest.TestCase):
+    def test_dotted_version(self):
+        self.assertEqual(pks._update_version("foo-v1.000.011.pkg"), (1, 0, 11))
+
+    def test_v_number(self):
+        self.assertEqual(pks._update_version("Game_UB2134-PPSA34579_00-A01304-V01304.pkg"), (1304,))
+
+    def test_no_version(self):
+        self.assertIsNone(pks._update_version("random.pkg"))
+
+    def test_latest_is_highest(self):
+        ups = ["a-v1.000.009.pkg", "a-v1.000.011.pkg", "a-v1.000.010.pkg"]
+        self.assertEqual(pks._latest_update("T", ups), "a-v1.000.011.pkg")
+
+
 class KnownCompat(unittest.TestCase):
     def test_lists_working_and_broken(self):
         self.assertEqual(pks.known_compat("PPSA34579")[0], "works")
