@@ -401,9 +401,20 @@ correct the earlier "LAN is the ceiling" note above, which was wrong:
 - Hard ceiling ~40 MB/s is unmoved by prefetch depth or the send path => the
   residual bottleneck is the CONSOLE-SIDE reader: Blackwire's streaming reader
   (readerMode "preloaded", memoryCacheBudget 64 MiB) is a homebrew SMB client;
-  its read size / concurrency / cache is almost certainly the cap. Its config is
-  Blackwire's share.conf (setup.settingsFile). DO NOT guess keys in it - get the
-  documented schema before touching it. This is the real frontier for >40 MB/s.
+  its read size / concurrency / cache is almost certainly the cap.
+  CONFIRMED by reading the console (2026-12-29): /data/blackwire/share.conf is
+  pure connection config (server, share, user, password, path) with NO reader
+  tuning knobs, and Blackwire's setup is editable:false with no settings API.
+  The reader parameters are compiled into the payload: native-reader.log shows
+  handlesMax=16 and the reader only opened 2 SMB connections during the test;
+  memoryCacheBudget is a fixed 64 MiB; readerMode "preloaded". So >40 MB/s needs
+  a change INSIDE Blackwire (bigger connection pool / read size), not any
+  external config. Do not patch the third-party payload blind. Legitimate path:
+  a newer Blackwire build from its project, or ask its author to raise the
+  reader's connection pool / read size. (payloads_updates_check does not track
+  Blackwire - it is the custom 9021 payload - but flagged ShadowMount+, nanoDNS
+  and CheatRunner updates the user can fetch; SMP is the console mount layer and
+  worth updating.)
 - Not worth more PC-side effort: pkgmount already serves at GB/s; multi-threaded
   FUSE (fuser 0.15 is single-threaded) would not help a transport that is
   console-client-bound. Hardware 2.5 GbE is moot until the console client can
