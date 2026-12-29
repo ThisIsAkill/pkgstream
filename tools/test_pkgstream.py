@@ -4,6 +4,7 @@
 Run: python3 tools/test_pkgstream.py
 These touch no network, console, or large files.
 """
+import importlib.util
 import struct
 import tempfile
 import unittest
@@ -11,7 +12,12 @@ from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-pks = SourceFileLoader("pks", str(HERE / "pkgstream")).load_module()
+# The tool has no .py extension, so load it by path with an explicit loader.
+# (This pattern works across Python versions; load_module() was removed in 3.12.)
+_spec = importlib.util.spec_from_file_location(
+    "pks", HERE / "pkgstream", loader=SourceFileLoader("pks", str(HERE / "pkgstream")))
+pks = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pks)
 
 
 class TitleId(unittest.TestCase):
