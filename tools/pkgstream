@@ -173,6 +173,9 @@ def http(url, body=None, headers=None, timeout=20):
             return e.code, json.loads(e.read() or b"{}")
         except ValueError:
             return e.code, {}
+    except (urllib.error.URLError, socket.timeout) as e:
+        host = url.split("/")[2]
+        die(f"cannot reach {host} ({getattr(e, 'reason', e)}); is the PS5 on and its payloads loaded?")
 
 
 def bw_get(path):
@@ -191,7 +194,7 @@ def shell(cmd):
 
 def bw_alive():
     try:
-        http(BW + "/health", timeout=4)
+        urllib.request.urlopen(BW + "/health", timeout=4).close()
         return True
     except OSError:
         return False
