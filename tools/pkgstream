@@ -489,6 +489,23 @@ def _get(url, timeout=4):
         return False, getattr(e, "reason", e)
 
 
+def _engine_power():
+    """The engine's view of the console's power state: 'rest', 'unreachable',
+    or None if the engine itself can't be reached. The status route answers
+    HTTP 502 (with the state in its body) when the console is down."""
+    try:
+        with urllib.request.urlopen(f"{ENGINE}/api/ps5/status?addr={PS5}", timeout=5) as rr:
+            d = json.loads(rr.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            d = json.loads(e.read() or b"{}")
+        except ValueError:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return d.get("power") if isinstance(d, dict) else None
+
+
 def _shell(cmd, timeout=15):
     """Run a console shell command through the engine. (ok, stdout). Never exits."""
     body = json.dumps({"addr": PS5, "cmd": cmd}).encode()
@@ -587,8 +604,16 @@ def cmd_doctor(_args):
     # --- console reachability ---
     reachable = _tcp(PS5, 9021) or _tcp(PS5, 8084) or _tcp(PS5, 10101)
     if not reachable:
-        r.add("fail", "PS5 reachable", f"{PS5} is not answering on any payload port",
-              "wake the PS5 and (re)run the jailbreak; if it was on, it may have rebooted")
+        power = _engine_power()
+        if power == "rest":
+            r.add("fail", "PS5 reachable", "in rest mode",
+                  "wake it: power it on, or start Remote Play")
+        elif power == "unreachable":
+            r.add("fail", "PS5 reachable", "off or rebooted (no network beacon)",
+                  "power it on and re-run the jailbreak")
+        else:
+            r.add("fail", "PS5 reachable", f"{PS5} is not answering on any payload port",
+                  "wake the PS5; if it was on, it may have rebooted (re-run the jailbreak)")
         # Everything below needs the console; report and stop here.
         for label in ("kstuff", "ShadowMount+ (10101)", "Blackwire (5918)"):
             r.add("skip", label, "console unreachable")
@@ -607,12 +632,9 @@ def cmd_doctor(_args):
 
     # --- ShadowMount+ ---
     if _tcp(PS5, 10101):
-        sm_ok, sm = _get(f"http://{PS5}:10101/api/v1")  # any response means the port serves
         r.add("ok", "ShadowMount+ (10101)", "API up (kstuff detected)")
     else:
-        detail = "port 10101 closed"
-        okl, log = _get(f"http://{PS5}:10101/api/v1/debug-log")  # likely also closed
-        r.add("fail", "ShadowMount+ (10101)", detail,
+        r.add("fail", "ShadowMount+ (10101)", "port 10101 closed",
               "if kstuff is the unofficial 'fastrace' build, ShadowMount+ won't start - use official kstuff v1.06")
 
     # --- nanodns ---
