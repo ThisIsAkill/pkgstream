@@ -593,6 +593,12 @@ def cmd_doctor(_args):
               f"add a [PS5GAMES] share with path = {GAMES} to /etc/samba/smb.conf (read only, guest ok)")
     else:
         r.add("warn", "SMB share", "testparm not available; cannot verify smb.conf")
+    if _tcp("127.0.0.1", 445):
+        r.add("ok", "SMB port 445", "listening")
+    else:
+        r.add("warn", "SMB port 445", "not reachable on this host",
+              "if smbd is running, a firewall likely blocks it - allow your LAN, e.g. "
+              "sudo ufw allow from 192.168.1.0/24 to any port 445 proto tcp")
 
     # --- engine (ps5upload) ---
     engine_ok, _ = _get(f"{ENGINE}/health")
