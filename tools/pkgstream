@@ -694,8 +694,7 @@ def cmd_setup(_args):
     tp = subprocess.run(["testparm", "-s"], capture_output=True, text=True)
     share_ok = tp.returncode == 0 and str(GAMES) in tp.stdout
     if not share_ok:
-        snippet = REPO / "docs" / "samba-PS5GAMES.conf"
-        snippet.parent.mkdir(parents=True, exist_ok=True)
+        snippet = STATE_DIR / "samba-PS5GAMES.conf"
         snippet.write_text(samba_share_snippet())
         root_steps.append(f"# Share the games folder over SMB (snippet written to {snippet}):\n"
                           f"cat {snippet} | sudo tee -a /etc/samba/smb.conf\n"
